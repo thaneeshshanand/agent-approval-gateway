@@ -6,4 +6,5 @@ export * from './queries';
 export * from './rules';
 export * from './runtime';
 export * from './store';
+export * from './suggestions';
 export * from './types';

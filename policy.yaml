@@ -33,6 +33,12 @@ defaults:
     spotCheckRate: 0.1           # share of would-be approvals still sent to a person
     maxAutoApprovalsPerHour: 30  # per rule; beyond this a person decides
 
+  # The Suggestions page proposes rule changes from what people decided. It only proposes:
+  # nothing changes until someone edits this file.
+  suggestions:
+    minDecisions: 5              # DEMO VALUE. Human decisions that must all point the same way; use 20 or more for real work
+    window: 50                   # only the most recent human decisions per rule are looked at
+
 rules:
   - id: read-customer-data
     description: Read-only lookups proceed without review.

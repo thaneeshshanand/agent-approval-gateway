@@ -58,6 +58,16 @@ const ClassifierDefaults = z.object({
 export type ClassifierDefaults = z.infer<typeof ClassifierDefaults>;
 const CLASSIFIER_DEFAULTS: ClassifierDefaults = ClassifierDefaults.parse({});
 
+/** How much history a policy change needs behind it before the dashboard suggests it. */
+const SuggestionDefaults = z.object({
+    /** Human decisions a rule, or one slice of it, needs before a change is suggested. */
+    minDecisions: z.number().int().positive().default(20),
+    /** Only the most recent human decisions per rule are looked at. */
+    window: z.number().int().positive().default(50)
+});
+export type SuggestionDefaults = z.infer<typeof SuggestionDefaults>;
+const SUGGESTION_DEFAULTS: SuggestionDefaults = SuggestionDefaults.parse({});
+
 export const Policy = z.object({
     version: z.literal(1).default(1),
     /** Plain-language description of what this team auto-approves. Given to the classifier. */
@@ -70,13 +80,15 @@ export const Policy = z.object({
             useWithinSeconds: z.number().int().positive().default(900),
             /** After a rejection, identical calls are denied for this long instead of re-asking. */
             rejectionCooldownSeconds: z.number().int().nonnegative().default(300),
-            classifier: ClassifierDefaults.default(CLASSIFIER_DEFAULTS)
+            classifier: ClassifierDefaults.default(CLASSIFIER_DEFAULTS),
+            suggestions: SuggestionDefaults.default(SUGGESTION_DEFAULTS)
         })
         .default({
             approvalTtlSeconds: 900,
             useWithinSeconds: 900,
             rejectionCooldownSeconds: 300,
-            classifier: CLASSIFIER_DEFAULTS
+            classifier: CLASSIFIER_DEFAULTS,
+            suggestions: SUGGESTION_DEFAULTS
         }),
     rules: z.array(Rule).default([])
 });
@@ -92,7 +104,12 @@ export interface RuleResult {
 }
 
 export function parsePolicy(yamlText: string): Policy {
-    const policy = Policy.parse(parseYaml(yamlText) ?? {});
+    return validatePolicy(parseYaml(yamlText) ?? {});
+}
+
+/** Check a policy that is already an object: the schema, then the rules the schema cannot express. */
+export function validatePolicy(raw: unknown): Policy {
+    const policy = Policy.parse(raw);
     const seen = new Set<string>();
     for (const rule of policy.rules) {
         if (seen.has(rule.id)) throw new Error(`Duplicate rule id in policy: ${rule.id}`);

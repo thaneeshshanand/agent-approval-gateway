@@ -76,6 +76,7 @@ A fresh database has no record yet, so the refund rule starts as "Live, waiting 
 - **Inbox**: pending approvals with their arguments and the rule that asked, and the history of decisions. The classifier's prediction is hidden until you decide, so it cannot sway the decision it is compared against.
 - **Activity**: every action, what the rules said, and what happened.
 - **Classifier**: agreement with human decisions, and where each rule stands on the way to live.
+- **Suggestions**: rule changes that people's own decisions point to, each with its evidence and the YAML to paste. Read-only: nothing on the page, and nothing in the API, can change the policy.
 
 ## The policy file
 
@@ -85,6 +86,22 @@ A fresh database has no record yet, so the refund rule starts as "Live, waiting 
 - `classifier: live` lets the classifier approve that rule's actions, once the rule has enough human decisions on actions the classifier would have cleared, with none of them rejected. The numbers are under `defaults.classifier`. The demo file sets the bar at 5 decisions; use 20 or more for real work.
 
 One human rejection of something the classifier would have cleared takes the rule out of live. A share of what it would approve still goes to a person as an unmarked spot check.
+
+### Suggestions
+
+The Suggestions page reads the decision history and proposes changes to this file. No model is involved; it counts what people decided.
+
+| Suggestion | When it appears |
+|---|---|
+| Allow without review | A rule's recent decisions were all approvals. |
+| Allow up to a limit | Every decision at or below some value of a numeric argument was approved, and there were rejections above it. |
+| Deny outright, or from a limit | The same, for rejections. |
+| Add a rule | A tool no rule covers keeps being asked about and the answer is always the same. |
+| Let the classifier approve | The classifier's record on a rule meets the bar and the rule is not marked live. |
+
+Before a suggestion is shown, the proposed rule is replayed over the stored actions. It is held back if it would have allowed something a person rejected, denied something a person approved, or changed the outcome of an action another rule handles. A rule marked `irreversible` is never loosened. Each card also shows how long people took to decide, since twenty approvals at two seconds each say less than twenty that were read.
+
+`defaults.suggestions.minDecisions` sets how many human decisions a suggestion needs (5 in the demo file; use 20 or more for real work). Only numeric arguments are searched for limits. To accept a suggestion, copy its rule into this file where the card says; to refuse it, choose "Keep asking".
 
 ## Your own MCP server
 

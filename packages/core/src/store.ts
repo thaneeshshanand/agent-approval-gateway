@@ -175,6 +175,11 @@ CREATE TABLE IF NOT EXISTS predictions (
     disposition TEXT
 );
 CREATE INDEX IF NOT EXISTS predictions_action ON predictions (action_id);
+
+CREATE TABLE IF NOT EXISTS suggestion_dismissals (
+    key TEXT PRIMARY KEY,
+    dismissed_at INTEGER NOT NULL
+);
 `;
 
 /** Open (and create if needed) the gateway database. Pass `:memory:` for tests. */
