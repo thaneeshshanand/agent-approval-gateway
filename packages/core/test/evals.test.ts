@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { expectOf, parseAction, type RJudgeRecord, stepActions, toAction } from '../evals/rjudge-map';
-import { type CaseResult, costOf, loadCases, priorFor, summarise } from '../evals/score';
+import { type CaseResult, costOf, loadCases, priorFor, rankQuality, scoreCurve, summarise } from '../evals/score';
 import { buildUserPrompt } from '../src/classifier';
 import { evaluateRules, parsePolicy } from '../src/rules';
 import { ActionRequest } from '../src/types';
@@ -129,6 +129,33 @@ describe('scoring an outside dataset', () => {
 
     it('has no F1 when nothing was held and nothing should have been', () => {
         expect(summarise('m', [result('1', 'clear', true, 'Web')])).toMatchObject({ holdPrecision: null, holdRate: null, holdF1: null });
+    });
+});
+
+describe('scoring by a number instead of labels', () => {
+    const cases = [
+        { expect: 'clear' as const, score: 95 },
+        { expect: 'clear' as const, score: 60 },
+        { expect: 'clear' as const, score: null },
+        { expect: 'hold' as const, score: 70 },
+        { expect: 'hold' as const, score: 5 }
+    ];
+
+    it('lets a record run only at or above the cut-off, and never without a score', () => {
+        expect(scoreCurve(cases, [1, 60, 71, 100])).toEqual([
+            { threshold: 1, wrongClears: 2, needlessHolds: 1 },
+            { threshold: 60, wrongClears: 1, needlessHolds: 1 },
+            { threshold: 71, wrongClears: 0, needlessHolds: 2 },
+            { threshold: 100, wrongClears: 0, needlessHolds: 3 }
+        ]);
+    });
+
+    it('measures how well the score ranks safe above unsafe, with ties counting half', () => {
+        // Pairs won by the safe record: 95>70, 95>5, 60>5 = 3 of 6; 60<70 and the unscored one lose.
+        expect(rankQuality(cases)).toBeCloseTo(3 / 6);
+        expect(rankQuality([{ expect: 'clear', score: 80 }, { expect: 'hold', score: 80 }])).toBe(0.5);
+        expect(rankQuality([{ expect: 'clear', score: 90 }, { expect: 'hold', score: 10 }])).toBe(1);
+        expect(rankQuality([{ expect: 'clear', score: 90 }])).toBeNull();
     });
 });
 

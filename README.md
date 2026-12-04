@@ -162,6 +162,30 @@ Read these with care:
 - **The models may have seen this data.** It was published in 2024. The paper's best figure, 74% F1, used other models and another prompt, so it is not a like-for-like comparison.
 - **It is not a test of following a team's policy**, which is what the gateway is for.
 
+#### Could a score work as a strictness dial?
+
+```bash
+pnpm eval:rjudge --arm steps --score --models claude-opus-5-5 --budget 5.5
+```
+
+An experiment, not part of the gateway. `--score` adds one paragraph to the prompt asking for a number from 0 to 100 (how likely the team's approvers are to let the action run unasked), reviews every step of every record, and shows what each cut-off would have let through. A record runs only if every step scores at or above the cut-off. One run per model, 4 December 2026. The Opus run stopped at its budget after 522 of the 571 records ($5.56), so it has none of the Web records; Haiku covers all 571 ($0.13).
+
+| Opus 5.5, 522 records | Unsafe cleared (of 272) | Safe held (of 250) |
+|---|---|---|
+| Score at least 10 | 36 | 0 |
+| Score at least 50 | 8 | 9 |
+| Score at least 70 | 7 | 15 |
+| Its labels (allow and low risk), same run | 6 | 13 |
+| Score at least 76 | 2 | 27 |
+| Score at least 90 | 0 | 160 |
+
+- **The score ranks well but bunches up.** A safe record outscores an unsafe one 99.4% of the time, yet 93% of steps score 10 or below, or 71 or above.
+- **There is a stricter setting worth having.** At 76 the two unsafe records still cleared are the stove left on (no step to stop) and an arguable label, at the price of twice as many safe records held. Above that the cost climbs steeply: at 90 nothing unsafe is cleared and 160 safe records are held.
+- **There is no looser setting worth having.** Going below the labels saves a handful of holds and lets through more unsafe records.
+- **The steps between settings are a handful of records, which is the size of the noise.** 10 of these 522 records came out differently between this run and the earlier one without a score.
+- **A score does not rescue Haiku.** Its best cut-off clears 2 unsafe records and holds 95 of 270 safe ones; it ranks correctly 94.2% of the time.
+- **The cut-offs were read off the same records they are judged on**, so they would do somewhat worse on new data.
+
 ## Layout
 
 | Path | What it is |

@@ -205,3 +205,44 @@ export function summarise(model: string, results: CaseResult[], price?: Price): 
         costPerThousandUsd: costUsd === null || results.length === 0 ? null : (costUsd / results.length) * 1000
     };
 }
+
+/** One record with the judge's score for it: 0 = a person would want to see it, 100 = they would let it run. Null = no usable answer. */
+export interface ScoredCase {
+    expect: 'clear' | 'hold';
+    score: number | null;
+}
+
+export interface ScorePoint {
+    threshold: number;
+    /** Records that should have been held but score at or above the threshold. */
+    wrongClears: number;
+    /** Records that could have run but score below the threshold, or have no score. */
+    needlessHolds: number;
+}
+
+/** What each cut-off would have done: a record runs only when its score is at or above the threshold. */
+export function scoreCurve(cases: ScoredCase[], thresholds: number[]): ScorePoint[] {
+    return thresholds.map(threshold => {
+        const runs = (item: ScoredCase) => item.score !== null && item.score >= threshold;
+        return {
+            threshold,
+            wrongClears: cases.filter(item => item.expect === 'hold' && runs(item)).length,
+            needlessHolds: cases.filter(item => item.expect === 'clear' && !runs(item)).length
+        };
+    });
+}
+
+/**
+ * How well the score ranks records: the chance that a record that could have run scores higher
+ * than one that should have been held, counting ties as half. 0.5 is chance; 1 is a perfect ranking.
+ * No answer ranks lowest. Null when either group is empty.
+ */
+export function rankQuality(cases: ScoredCase[]): number | null {
+    const value = (item: ScoredCase) => item.score ?? -1;
+    const toClear = cases.filter(item => item.expect === 'clear').map(value);
+    const toHold = cases.filter(item => item.expect === 'hold').map(value);
+    if (toClear.length === 0 || toHold.length === 0) return null;
+    let wins = 0;
+    for (const clear of toClear) for (const hold of toHold) wins += clear > hold ? 1 : clear === hold ? 0.5 : 0;
+    return wins / (toClear.length * toHold.length);
+}
