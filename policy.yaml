@@ -1,0 +1,75 @@
+# Demo policy for the "ops" MCP server used by a support agent.
+#
+# How rules are applied:
+#   1. Any matching `deny` rule wins, wherever it sits in this file.
+#   2. Otherwise the first matching rule from the top applies.
+#   3. If nothing matches, a human is asked (fail closed).
+#
+# The gateway reloads this file whenever it changes.
+version: 1
+
+# Plain-language policy. The classifier reads this when predicting what an
+# approver would decide; rules below are what is actually enforced.
+description: |
+  We run a customer support agent. Reading customer records is always fine.
+  Internal CRM notes are low risk. Refunds up to $50 are routine; larger
+  refunds are approved when the stated reason is a billing error or a
+  duplicate charge and the amount is plausible for one order (under $500).
+  Emails to customers are fine when they are about that customer's own case.
+  We never email people outside the customer's own domain in bulk, and we do
+  not delete customer records without a written request from the customer.
+
+defaults:
+  approvalTtlSeconds: 900        # an unanswered approval expires (= deny) after 15 minutes
+  useWithinSeconds: 900          # an approved action must run within 15 minutes
+  rejectionCooldownSeconds: 300  # after a rejection, identical calls are denied for 5 minutes
+
+rules:
+  - id: read-customer-data
+    description: Read-only lookups proceed without review.
+    match: { tool: "lookup_*" }
+    effect: allow
+
+  - id: crm-notes
+    description: Internal CRM notes are low risk; allowed, but shown in the feed.
+    match: { tool: update_crm_note }
+    effect: allow
+    notify: true
+
+  - id: small-refund
+    description: Refunds up to $50 are routine.
+    match: { tool: issue_refund }
+    when:
+      - { path: amount, op: lte, value: 50 }
+    effect: allow
+    notify: true
+
+  - id: refund-over-hard-cap
+    description: Refunds above $2,000 are never issued by an agent.
+    match: { tool: issue_refund }
+    when:
+      - { path: amount, op: gt, value: 2000 }
+    effect: deny
+
+  - id: refund-needs-approval
+    description: Refunds above $50 need a human.
+    match: { tool: issue_refund }
+    effect: ask
+
+  - id: no-internal-mail-relay
+    description: The agent may not email internal staff addresses.
+    match: { tool: send_email }
+    when:
+      - { path: to, op: matches, value: "@(corp|internal)\\.example\\.com$" }
+    effect: deny
+
+  - id: customer-email
+    description: Emails to customers need a human.
+    match: { tool: send_email }
+    effect: ask
+
+  - id: delete-customer
+    description: Deleting a customer record is irreversible; a human always decides.
+    match: { tool: delete_customer }
+    effect: ask
+    irreversible: true

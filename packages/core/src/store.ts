@@ -1,0 +1,180 @@
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+import Database from 'better-sqlite3';
+import { type BetterSQLite3Database, drizzle } from 'drizzle-orm/better-sqlite3';
+import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+
+import type { ApprovalStatus, DecidedBy, Tier } from './types';
+
+/** One row per attempted action. Retries of a pending action do not add rows. */
+export const actions = sqliteTable(
+    'actions',
+    {
+        id: text('id').primaryKey(),
+        createdAt: integer('created_at').notNull(),
+        /** `enforce`: the gateway's answer was binding. `observe`: logged only (Claude Code hook). */
+        mode: text('mode').$type<'enforce' | 'observe'>().notNull(),
+        source: text('source').notNull(),
+        agentId: text('agent_id').notNull(),
+        sessionId: text('session_id'),
+        server: text('server').notNull(),
+        tool: text('tool').notNull(),
+        /** Arguments as JSON, long strings truncated for storage. The hash covers the full arguments. */
+        argsJson: text('args_json').notNull(),
+        actionHash: text('action_hash').notNull(),
+        toolDescription: text('tool_description'),
+        context: text('context'),
+        tier: text('tier').$type<Tier>().notNull(),
+        decidedBy: text('decided_by').$type<DecidedBy>().notNull(),
+        ruleId: text('rule_id'),
+        reason: text('reason').notNull(),
+        notify: integer('notify', { mode: 'boolean' }).notNull().default(false),
+        irreversible: integer('irreversible', { mode: 'boolean' }).notNull().default(false),
+        approvalId: text('approval_id'),
+        /** Set once the adapter reports the tool actually ran. */
+        executedAt: integer('executed_at'),
+        executionFailed: integer('execution_failed', { mode: 'boolean' }),
+        // --- Claude Code observe-mode fields ---
+        externalId: text('external_id'),
+        permissionMode: text('permission_mode'),
+        /** Claude Code showed its own permission prompt for this action. */
+        prompted: integer('prompted', { mode: 'boolean' }).notNull().default(false),
+        /** Inferred human decision at Claude Code's prompt. */
+        humanOutcome: text('human_outcome').$type<'approved' | 'rejected'>(),
+        /** Claude Code's auto mode classifier denied the action. */
+        autoDenied: integer('auto_denied', { mode: 'boolean' }).notNull().default(false)
+    },
+    table => [
+        index('actions_created_at').on(table.createdAt),
+        index('actions_hash').on(table.actionHash),
+        index('actions_external').on(table.externalId),
+        index('actions_session').on(table.sessionId)
+    ]
+);
+
+export const approvals = sqliteTable(
+    'approvals',
+    {
+        id: text('id').primaryKey(),
+        actionId: text('action_id').notNull(),
+        /** The approval is bound to this exact action; changed arguments never match. */
+        actionHash: text('action_hash').notNull(),
+        status: text('status').$type<ApprovalStatus>().notNull(),
+        requestedAt: integer('requested_at').notNull(),
+        expiresAt: integer('expires_at').notNull(),
+        decidedAt: integer('decided_at'),
+        decidedBy: text('decided_by'),
+        comment: text('comment'),
+        consumedAt: integer('consumed_at'),
+        /** How many times the agent asked for this action while it was pending or rejected. */
+        attempts: integer('attempts').notNull().default(1)
+    },
+    table => [index('approvals_hash').on(table.actionHash), index('approvals_status').on(table.status)]
+);
+
+/** Classifier output per action. Shadow mode: recorded, never acted on. */
+export const predictions = sqliteTable(
+    'predictions',
+    {
+        id: text('id').primaryKey(),
+        actionId: text('action_id').notNull(),
+        createdAt: integer('created_at').notNull(),
+        model: text('model').notNull(),
+        verdict: text('verdict').$type<'allow' | 'escalate' | 'unavailable' | 'error'>().notNull(),
+        risk: text('risk').$type<'low' | 'medium' | 'high'>(),
+        reversible: integer('reversible', { mode: 'boolean' }),
+        reason: text('reason'),
+        latencyMs: integer('latency_ms'),
+        inputTokens: integer('input_tokens'),
+        outputTokens: integer('output_tokens')
+    },
+    table => [index('predictions_action').on(table.actionId)]
+);
+
+export const schema = { actions, approvals, predictions };
+export type ActionRow = typeof actions.$inferSelect;
+export type ApprovalRow = typeof approvals.$inferSelect;
+export type PredictionRow = typeof predictions.$inferSelect;
+
+export interface Store {
+    db: BetterSQLite3Database<typeof schema>;
+    sqlite: Database.Database;
+    close(): void;
+}
+
+const DDL = `
+CREATE TABLE IF NOT EXISTS actions (
+    id TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL,
+    mode TEXT NOT NULL,
+    source TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    session_id TEXT,
+    server TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    args_json TEXT NOT NULL,
+    action_hash TEXT NOT NULL,
+    tool_description TEXT,
+    context TEXT,
+    tier TEXT NOT NULL,
+    decided_by TEXT NOT NULL,
+    rule_id TEXT,
+    reason TEXT NOT NULL,
+    notify INTEGER NOT NULL DEFAULT 0,
+    irreversible INTEGER NOT NULL DEFAULT 0,
+    approval_id TEXT,
+    executed_at INTEGER,
+    execution_failed INTEGER,
+    external_id TEXT,
+    permission_mode TEXT,
+    prompted INTEGER NOT NULL DEFAULT 0,
+    human_outcome TEXT,
+    auto_denied INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS actions_created_at ON actions (created_at);
+CREATE INDEX IF NOT EXISTS actions_hash ON actions (action_hash);
+CREATE INDEX IF NOT EXISTS actions_external ON actions (external_id);
+CREATE INDEX IF NOT EXISTS actions_session ON actions (session_id);
+
+CREATE TABLE IF NOT EXISTS approvals (
+    id TEXT PRIMARY KEY,
+    action_id TEXT NOT NULL,
+    action_hash TEXT NOT NULL,
+    status TEXT NOT NULL,
+    requested_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    decided_at INTEGER,
+    decided_by TEXT,
+    comment TEXT,
+    consumed_at INTEGER,
+    attempts INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS approvals_hash ON approvals (action_hash);
+CREATE INDEX IF NOT EXISTS approvals_status ON approvals (status);
+
+CREATE TABLE IF NOT EXISTS predictions (
+    id TEXT PRIMARY KEY,
+    action_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    model TEXT NOT NULL,
+    verdict TEXT NOT NULL,
+    risk TEXT,
+    reversible INTEGER,
+    reason TEXT,
+    latency_ms INTEGER,
+    input_tokens INTEGER,
+    output_tokens INTEGER
+);
+CREATE INDEX IF NOT EXISTS predictions_action ON predictions (action_id);
+`;
+
+/** Open (and create if needed) the gateway database. Pass `:memory:` for tests. */
+export function openStore(path: string): Store {
+    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+    const sqlite = new Database(path);
+    if (path !== ':memory:') sqlite.pragma('journal_mode = WAL');
+    sqlite.pragma('busy_timeout = 5000');
+    sqlite.exec(DDL);
+    return { db: drizzle(sqlite, { schema }), sqlite, close: () => sqlite.close() };
+}

@@ -1,0 +1,21 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "approval-gateway",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "dev"
+      ],
+      "port": 3210
+    },
+    {
+      "name": "approval-gateway-shadow",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "dev:shadow"
+      ],
+      "port": 3210
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "name": "approval-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local prototype: an approval gateway that decides allow / ask / deny for agent tool calls.",
+  "scripts": {
+    "dev": "pnpm --filter @approval-gateway/dashboard dev",
+    "test": "vitest run",
+    "typecheck": "pnpm -r typecheck",
+    "traffic": "tsx examples/ops-server/traffic.ts",
+    "dev:shadow": "CLASSIFIER=shadow pnpm --filter @approval-gateway/dashboard dev"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "@types/node": "^24.0.0"
+  }
+}
