@@ -12,7 +12,8 @@
     "typecheck": "pnpm -r typecheck",
     "traffic": "tsx examples/ops-server/traffic.ts",
     "agent": "tsx examples/ops-server/agent.ts",
-    "eval": "tsx packages/core/evals/run.ts"
+    "eval": "tsx packages/core/evals/run.ts",
+    "eval:rjudge": "tsx packages/core/evals/rjudge.ts"
   },
   "engines": {
     "node": ">=22"

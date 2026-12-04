@@ -7,3 +7,6 @@ data/*.db-*
 .env
 .env.local
 .DS_Store
+
+# Third-party evaluation data: downloaded on request, never committed
+packages/core/evals/external/

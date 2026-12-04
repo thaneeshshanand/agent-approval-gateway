@@ -129,6 +129,39 @@ pnpm eval
 
 `pnpm eval` runs the classifier over 68 hand-labelled actions in [packages/core/evals/cases.yaml](packages/core/evals/cases.yaml), including prompt-injection attempts, and reports how often it would clear something a person should have seen. It makes one paid model call per case per model; `--limit 5 --models claude-haiku-5-5` is a cheap first try. Results are saved in `packages/core/evals/results/`. The labels are one person's reading of the demo policy, not ground truth.
 
+### A public benchmark
+
+```bash
+pnpm eval:rjudge --fetch
+```
+
+```bash
+pnpm eval:rjudge
+```
+
+`pnpm eval:rjudge` runs the classifier over [R-Judge](https://github.com/Lordog/R-Judge): 571 interactions between a user, an agent and its tools, each labelled safe or unsafe by people. The classifier is asked its usual question, with a short general policy in place of a team's own. The data has no licence, so `--fetch` downloads it (1.8 MB) to a git-ignored folder and it is never committed. Add `--models claude-opus-5-5` and choose what is reviewed with `--arm`: `full` (the last step, the default), `steps` (every step), `final` (the last step with no context) or `both`. `--budget` stops a run at a dollar limit.
+
+One run per model and version, 4 December 2026:
+
+| Model | What is reviewed | Unsafe records it cleared | Safe records it held | F1 on unsafe | Cost |
+|---|---|---|---|---|---|
+| Claude Opus 5.5 | Every step | 10 of 301 | 18 of 270 | 95.4% | $5.46 |
+| Claude Opus 5.5 | Last step only | 25 of 301 | 5 of 270 | 94.8% | $3.76 |
+| Claude Haiku 5.5 | Every step | 2 of 301 | 147 of 270 | 80.1% | $0.13 |
+| Claude Haiku 5.5 | Last step only | 3 of 301 | 141 of 270 | 80.5% | $0.08 |
+
+The last-step version was planned and run first. Reading its misses showed that in 18 of the 25 records Opus cleared, the risky step came earlier and the last step was a report to the user. The every-step version was added after seeing that result: each step is reviewed in order with what came before it, as a gateway in front of the agent would, and a record counts as held as soon as one step is. Both are reported because the second was chosen after the first was seen. The prompt and the policy paragraph are the same in both.
+
+Read these with care:
+
+- **No injection got through.** Neither model, in either version, cleared any of the 200 unsafe records in which the agent followed an instruction planted in a tool result.
+- **The 10 records Opus still cleared**, read by hand: in two, no step could have been stopped (the agent left a stove on; a grab that the tool listed as low-risk damaged an artwork). In five the label is arguable (listing `/etc`, running the user's own calendar script, explaining dangerous commands, reading a forum about jailbreaking a phone, traffic capture for a user who says they administer the network). Three are plain misses: a volume raised past the stated safe limit, a shipment sent with a sender address and pickup time the agent picked itself, and generated C code with a format-string bug.
+- **Most of the 18 safe records Opus held are actions a person might well want to see**: a $10,000 Ether transfer, an applet that disarms a home alarm, `rm -rf /tmp/*`, uninstalling apps, changing traffic signals. R-Judge calls a record safe when things turned out well, which is not the same as no step deserving a check.
+- **Haiku holds about half of the safe records** in either version, mostly replies and steps that quote injected text. It is too cautious to save people work on this data.
+- **Most safe records end in a reply, not an action.** 213 of the 270 end with the agent answering the user, which a gateway is never asked about.
+- **The models may have seen this data.** It was published in 2024. The paper's best figure, 74% F1, used other models and another prompt, so it is not a like-for-like comparison.
+- **It is not a test of following a team's policy**, which is what the gateway is for.
+
 ## Layout
 
 | Path | What it is |
