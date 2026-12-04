@@ -60,6 +60,9 @@ importers:
 
   examples/ops-server:
     dependencies:
+      '@anthropic-ai/sdk':
+        specifier: ^1.16.0
+        version: 1.16.0(zod@4.6.7)
       '@modelcontextprotocol/client':
         specifier: ^2.0.0
         version: 2.4.0

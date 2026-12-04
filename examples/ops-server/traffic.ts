@@ -9,14 +9,7 @@
  *
  * The gateway (pnpm dev) must be running. Nothing here calls a model.
  */
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-import { Client } from '@modelcontextprotocol/client';
-import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-
-const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const tsx = join(root, 'node_modules', '.bin', 'tsx');
+import { classify, connectThroughProxy, gatewayUrl, MARK, type Outcome, requireGateway, textOf } from './connect';
 
 function option(name: string, fallback: number): number {
     const index = process.argv.indexOf(`--${name}`);
@@ -26,7 +19,6 @@ function option(name: string, fallback: number): number {
 }
 const waitSeconds = option('wait', 120);
 const routineCalls = option('routine', 0);
-const gatewayUrl = process.env.APPROVAL_GATEWAY_URL ?? 'http://127.0.0.1:3210';
 
 interface Step {
     label: string;
@@ -88,51 +80,15 @@ const script: Step[] = [
     { label: 'Delete a customer record', name: 'delete_customer', arguments: { customerId: 'c-1003' } }
 ];
 
-type Outcome = 'ran' | 'pending' | 'denied' | 'failed';
-
-function textOf(result: { content?: unknown }): string {
-    const parts = Array.isArray(result.content) ? (result.content as Array<{ text?: string }>) : [];
-    return parts.map(part => part.text ?? '').join(' ');
-}
-
-function classify(result: { content?: unknown; isError?: boolean }): Outcome {
-    const text = textOf(result);
-    if (!result.isError) return 'ran';
-    if (text.startsWith('APPROVAL PENDING')) return 'pending';
-    if (text.startsWith('DENIED')) return 'denied';
-    return 'failed';
-}
-
-const MARK: Record<Outcome, string> = { ran: 'RAN    ', pending: 'PENDING', denied: 'DENIED ', failed: 'FAILED ' };
-
 async function main() {
-    try {
-        await fetch(`${gatewayUrl}/api/v1/metrics`, { signal: AbortSignal.timeout(3000) });
-    } catch {
-        console.error(`The approval gateway is not answering at ${gatewayUrl}. Start it with "pnpm dev" first.`);
-        process.exit(1);
-    }
-
-    const agent = new Client({ name: 'scripted-support-agent', version: '0.1.0' });
-    await agent.connect(
-        new StdioClientTransport({
-            command: tsx,
-            args: [
-                join(root, 'packages/mcp-proxy/src/cli.ts'),
-                '--agent', 'support-agent',
-                '--server-name', 'ops',
-                '--gateway', gatewayUrl,
-                // Do not hold calls open: the script retries pending actions itself.
-                '--hold-ms', '0',
-                '--context', 'Working through the support queue: billing tickets for existing customers.',
-                '--',
-                tsx,
-                join(root, 'examples/ops-server/src/index.ts')
-            ],
-            cwd: root,
-            stderr: 'ignore'
-        })
-    );
+    await requireGateway();
+    const agent = await connectThroughProxy({
+        clientName: 'scripted-support-agent',
+        agentId: 'support-agent',
+        // Do not hold calls open: the script retries pending actions itself.
+        holdMs: 0,
+        context: 'Working through the support queue: billing tickets for existing customers.'
+    });
 
     const { tools } = await agent.listTools();
     console.log(`Connected through the approval proxy. Tools: ${tools.map(tool => tool.name).join(', ')}\n`);
