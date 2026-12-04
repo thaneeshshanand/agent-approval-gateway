@@ -29,8 +29,11 @@ export interface ClassifyRequest {
 export interface ClassifyResult {
     /** Null when the model declined or returned nothing usable. */
     verdict: Verdict | null;
+    /** Input tokens billed at the full price. Cached tokens are counted separately below. */
     inputTokens?: number;
     outputTokens?: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
 }
 
 export type ClassifyFn = (request: ClassifyRequest) => Promise<ClassifyResult>;
@@ -112,7 +115,12 @@ export function anthropicClassify(provided?: Anthropic): ClassifyFn {
                 ? { betas: ['server-side-fallback-2026-07-01' as const], fallbacks: 'default' as const }
                 : {})
         });
-        const usage = { inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens };
+        const usage = {
+            inputTokens: response.usage.input_tokens,
+            outputTokens: response.usage.output_tokens,
+            cacheReadTokens: response.usage.cache_read_input_tokens ?? 0,
+            cacheWriteTokens: response.usage.cache_creation_input_tokens ?? 0
+        };
         if (response.stop_reason === 'refusal' || response.stop_reason === 'max_tokens') return { verdict: null, ...usage };
         return { verdict: response.parsed_output ?? null, ...usage };
     };

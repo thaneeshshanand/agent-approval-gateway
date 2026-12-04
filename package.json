@@ -10,7 +10,8 @@
     "dev:live": "CLASSIFIER=live pnpm --filter @approval-gateway/dashboard dev",
     "test": "vitest run",
     "typecheck": "pnpm -r typecheck",
-    "traffic": "tsx examples/ops-server/traffic.ts"
+    "traffic": "tsx examples/ops-server/traffic.ts",
+    "eval": "tsx packages/core/evals/run.ts"
   },
   "engines": {
     "node": ">=22"
