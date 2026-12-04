@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 
 import { and, desc, eq, isNull, lte, sql } from 'drizzle-orm';
 
+import { ruleTrackRecord } from './autonomy';
 import { actionHash } from './hash';
 import { evaluateRules, type Policy, type RuleResult } from './rules';
-import { type ActionRow, actions, type ApprovalRow, approvals, type Store } from './store';
+import { type ActionRow, actions, type ApprovalRow, approvals, type Disposition, type Store } from './store';
 import { ActionRequest, type ActionRequestInput, DecideApprovalInput, type DecisionResponse } from './types';
 
 export class NotFoundError extends Error {}
@@ -16,8 +17,10 @@ export interface GatewayOptions {
     /** Returns the current policy. Called on every decision so file edits take effect immediately. */
     policy: () => Policy;
     now?: () => number;
-    /** Called after an action has been sent to a human. Used to run the classifier in shadow mode. */
+    /** Called after an action has been sent to a human. Used to run the classifier. */
     onNeedsReview?: (action: ActionRow) => void;
+    /** Source of randomness for spot checks. Injected in tests. */
+    random?: () => number;
 }
 
 const STORED_STRING_LIMIT = 2000;
@@ -46,12 +49,14 @@ export class Gateway {
     private readonly policy: () => Policy;
     private readonly now: () => number;
     private readonly onNeedsReview?: (action: ActionRow) => void;
+    private readonly random: () => number;
 
     constructor(options: GatewayOptions) {
         this.store = options.store;
         this.policy = options.policy;
         this.now = options.now ?? Date.now;
         this.onNeedsReview = options.onNeedsReview;
+        this.random = options.random ?? Math.random;
     }
 
     /** Decide one action. The answer is binding for the caller. */
@@ -195,6 +200,54 @@ export class Gateway {
                 .where(eq(approvals.id, id))
                 .run();
             return this.store.db.select().from(approvals).where(eq(approvals.id, id)).get()!;
+        })();
+    }
+
+    /**
+     * The classifier asks to approve a pending approval (live mode). This is the
+     * single gate for that: every condition is checked here, inside one
+     * transaction, whatever the caller believes.
+     *
+     * Returns what happened, or null when the request does not apply at all:
+     * the approval is no longer pending (a person got there first, or it
+     * expired), or the action's rule is not switched to live in the current
+     * policy. In every case but `approved` the approval is left for a person.
+     */
+    autoApprove(approvalId: string, by: { model: string; reason: string }): Disposition | null {
+        const now = this.now();
+        const policy = this.policy();
+        return this.store.sqlite.transaction((): Disposition | null => {
+            this.expireStale(now, policy);
+            const approval = this.store.db.select().from(approvals).where(eq(approvals.id, approvalId)).get();
+            if (!approval || approval.status !== 'pending') return null;
+            const action = this.store.db.select().from(actions).where(eq(actions.id, approval.actionId)).get();
+            // Never an observed action, and never one any rule marked irreversible.
+            if (!action || action.mode !== 'enforce' || action.tier !== 'ask' || action.irreversible || !action.ruleId) {
+                return null;
+            }
+            // The rule must be live in the policy as it stands now, not as it stood when the action arrived.
+            const rule = policy.rules.find(candidate => candidate.id === action.ruleId);
+            if (!rule || rule.effect !== 'ask' || rule.irreversible || rule.classifier !== 'live') return null;
+
+            const limits = policy.defaults.classifier;
+            const record = ruleTrackRecord(this.store, policy, rule.id, by.model, now);
+            if (!record.eligible) return 'not_eligible';
+            if (record.autoApprovedLastHour >= limits.maxAutoApprovalsPerHour) return 'rate_limited';
+            // A sample still goes to a person, so the record keeps being tested.
+            if (this.random() < limits.spotCheckRate) return 'spot_check';
+
+            this.store.db
+                .update(approvals)
+                .set({
+                    status: 'approved',
+                    automated: true,
+                    decidedAt: now,
+                    decidedBy: `classifier (${by.model})`,
+                    comment: by.reason.slice(0, 2000)
+                })
+                .where(eq(approvals.id, approvalId))
+                .run();
+            return 'approved';
         })();
     }
 

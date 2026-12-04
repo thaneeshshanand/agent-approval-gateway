@@ -1,6 +1,6 @@
 import { Shadow } from '@/components/Shadow';
 
-export const metadata = { title: 'Shadow mode · Approval Gateway' };
+export const metadata = { title: 'Classifier · Approval Gateway' };
 
 export default function ShadowPage() {
     return <Shadow />;

@@ -33,9 +33,30 @@ const Rule = z.object({
     /** Allowed, but surfaced to a human in the feed. Only meaningful with `allow`. */
     notify: z.boolean().default(false),
     /** The classifier may never clear this action; a human always decides. */
-    irreversible: z.boolean().default(false)
+    irreversible: z.boolean().default(false),
+    /**
+     * `live` lets the classifier approve this rule's actions once it has earned a record
+     * against human decisions. Only valid on `ask` rules that are not irreversible.
+     */
+    classifier: z.enum(['shadow', 'live']).default('shadow')
 });
 export type Rule = z.infer<typeof Rule>;
+
+/** The bar a rule's record must clear, and the limits that apply once it is live. */
+const ClassifierDefaults = z.object({
+    /** How many of the classifier's "clear" answers a human must have decided before it may act. */
+    minLabeledAllows: z.number().int().positive().default(20),
+    /** Only the most recent human-decided "clear" answers count. */
+    window: z.number().int().positive().default(50),
+    /** How many of those the human may have rejected. */
+    maxWrongAllows: z.number().int().nonnegative().default(0),
+    /** Share of would-be auto-approvals still sent to a human, so the record keeps updating. */
+    spotCheckRate: z.number().min(0).max(1).default(0.1),
+    /** Upper bound on classifier approvals per rule per hour; beyond it a human decides. */
+    maxAutoApprovalsPerHour: z.number().int().nonnegative().default(30)
+});
+export type ClassifierDefaults = z.infer<typeof ClassifierDefaults>;
+const CLASSIFIER_DEFAULTS: ClassifierDefaults = ClassifierDefaults.parse({});
 
 export const Policy = z.object({
     version: z.literal(1).default(1),
@@ -48,9 +69,15 @@ export const Policy = z.object({
             /** How long an approved action may wait to be executed before the approval goes stale. */
             useWithinSeconds: z.number().int().positive().default(900),
             /** After a rejection, identical calls are denied for this long instead of re-asking. */
-            rejectionCooldownSeconds: z.number().int().nonnegative().default(300)
+            rejectionCooldownSeconds: z.number().int().nonnegative().default(300),
+            classifier: ClassifierDefaults.default(CLASSIFIER_DEFAULTS)
         })
-        .default({ approvalTtlSeconds: 900, useWithinSeconds: 900, rejectionCooldownSeconds: 300 }),
+        .default({
+            approvalTtlSeconds: 900,
+            useWithinSeconds: 900,
+            rejectionCooldownSeconds: 300,
+            classifier: CLASSIFIER_DEFAULTS
+        }),
     rules: z.array(Rule).default([])
 });
 export type Policy = z.infer<typeof Policy>;
@@ -70,6 +97,11 @@ export function parsePolicy(yamlText: string): Policy {
     for (const rule of policy.rules) {
         if (seen.has(rule.id)) throw new Error(`Duplicate rule id in policy: ${rule.id}`);
         seen.add(rule.id);
+        if (rule.classifier === 'live' && (rule.effect !== 'ask' || rule.irreversible)) {
+            throw new Error(
+                `Rule "${rule.id}": "classifier: live" is only allowed on "ask" rules that are not irreversible.`
+            );
+        }
         for (const condition of rule.when) {
             if (condition.op === 'matches') new RegExp(String(condition.value)); // fail at load, not at decision time
         }

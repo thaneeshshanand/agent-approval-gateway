@@ -6,10 +6,11 @@
   "description": "Local prototype: an approval gateway that decides allow / ask / deny for agent tool calls.",
   "scripts": {
     "dev": "pnpm --filter @approval-gateway/dashboard dev",
+    "dev:shadow": "CLASSIFIER=shadow pnpm --filter @approval-gateway/dashboard dev",
+    "dev:live": "CLASSIFIER=live pnpm --filter @approval-gateway/dashboard dev",
     "test": "vitest run",
     "typecheck": "pnpm -r typecheck",
-    "traffic": "tsx examples/ops-server/traffic.ts",
-    "dev:shadow": "CLASSIFIER=shadow pnpm --filter @approval-gateway/dashboard dev"
+    "traffic": "tsx examples/ops-server/traffic.ts"
   },
   "engines": {
     "node": ">=22"

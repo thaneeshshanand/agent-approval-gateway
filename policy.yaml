@@ -24,6 +24,15 @@ defaults:
   useWithinSeconds: 900          # an approved action must run within 15 minutes
   rejectionCooldownSeconds: 300  # after a rejection, identical calls are denied for 5 minutes
 
+  # The classifier may approve actions of a rule marked `classifier: live` (below), but only
+  # when the gateway runs in live mode (`pnpm dev:live`) and the rule has earned its record.
+  classifier:
+    minLabeledAllows: 5          # DEMO VALUE. Human decisions needed on actions it would clear; use 20 or more for real work
+    window: 50                   # only the most recent human-decided cases count
+    maxWrongAllows: 0            # one case it would have cleared and a person rejected closes the gate
+    spotCheckRate: 0.1           # share of would-be approvals still sent to a person
+    maxAutoApprovalsPerHour: 30  # per rule; beyond this a person decides
+
 rules:
   - id: read-customer-data
     description: Read-only lookups proceed without review.
@@ -55,6 +64,7 @@ rules:
     description: Refunds above $50 need a human.
     match: { tool: issue_refund }
     effect: ask
+    classifier: live   # the classifier may approve routine ones; see defaults.classifier
 
   - id: no-internal-mail-relay
     description: The agent may not email internal staff addresses.

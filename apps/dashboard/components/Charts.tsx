@@ -6,7 +6,7 @@ import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Too
 
 import { formatPercent, formatSeconds } from '@/lib/format';
 
-import { TIERS, type TierKey } from './Tier';
+import { OUTCOMES, type OutcomeKey } from './Tier';
 
 const AXIS_TICK = { fill: 'var(--text-secondary)', fontSize: 12 };
 const MARGIN = { top: 8, right: 8, bottom: 0, left: 0 };
@@ -93,8 +93,8 @@ interface ChartProps {
 }
 
 /** A stacked segment: square at the baseline, rounded only on the top segment, 2px gap below its neighbour. */
-function segmentShape(key: TierKey) {
-    const above = TIERS.slice(TIERS.findIndex(tier => tier.key === key) + 1).map(tier => tier.key);
+function segmentShape(key: OutcomeKey) {
+    const above = OUTCOMES.slice(OUTCOMES.findIndex(outcome => outcome.key === key) + 1).map(outcome => outcome.key);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return function Segment(props: any) {
         const { x, y, width, height, fill, payload } = props;
@@ -110,28 +110,35 @@ function segmentShape(key: TierKey) {
 }
 
 export function ActionsByTierChart({ buckets, bucketMs }: ChartProps) {
-    const data = buckets.map(bucket => ({ ...bucket, label: bucketLabel(bucket.start, bucketMs) }));
+    // Actions sent for review are split by who decided them: the classifier, or a person.
+    const data = buckets.map(bucket => ({
+        ...bucket,
+        human: bucket.ask - bucket.cleared,
+        label: bucketLabel(bucket.start, bucketMs)
+    }));
     const total = buckets.reduce((sum, bucket) => sum + bucket.allow + bucket.ask + bucket.deny, 0);
+    // The classifier's series appears once it has cleared something in this period.
+    const series = OUTCOMES.filter(outcome => outcome.key !== 'cleared' || buckets.some(bucket => bucket.cleared > 0));
     return (
         <ChartCard
-            title="Actions by tier"
-            subtitle="What the gateway decided for each action an agent attempted"
+            title="Actions by outcome"
+            subtitle="What became of each action an agent attempted"
             empty={total === 0 ? 'No agent actions in this period yet.' : null}
             footer={
                 <>
                     <div className="legend">
-                        {TIERS.map(tier => (
-                            <span key={tier.key}>
-                                <span className="swatch" style={{ background: tier.color }} />
-                                {tier.label}
+                        {series.map(outcome => (
+                            <span key={outcome.key}>
+                                <span className="swatch" style={{ background: outcome.color }} />
+                                {outcome.label}
                             </span>
                         ))}
                     </div>
                     <TableView
-                        headers={['Period', 'Allowed', 'Sent to a human', 'Denied']}
-                        rows={buckets
+                        headers={['Period', ...series.map(outcome => outcome.label)]}
+                        rows={data
                             .filter(bucket => bucket.allow + bucket.ask + bucket.deny > 0)
-                            .map(bucket => [bucketRange(bucket.start, bucketMs), bucket.allow, bucket.ask, bucket.deny])}
+                            .map(bucket => [bucketRange(bucket.start, bucketMs), ...series.map(outcome => bucket[outcome.key])])}
                     />
                 </>
             }
@@ -145,25 +152,29 @@ export function ActionsByTierChart({ buckets, bucketMs }: ChartProps) {
                         <Tooltip
                             cursor={{ fill: 'var(--surface-2)' }}
                             content={({ active, payload }) => {
-                                const bucket = payload?.[0]?.payload as MetricsBucket | undefined;
+                                const bucket = payload?.[0]?.payload as (typeof data)[number] | undefined;
                                 if (!active || !bucket) return null;
                                 return (
                                     <ChartTooltip
                                         when={bucketRange(bucket.start, bucketMs)}
-                                        rows={TIERS.map(tier => ({ label: tier.label, value: String(bucket[tier.key]), color: tier.color }))}
+                                        rows={series.map(outcome => ({
+                                            label: outcome.label,
+                                            value: String(bucket[outcome.key]),
+                                            color: outcome.color
+                                        }))}
                                     />
                                 );
                             }}
                         />
-                        {TIERS.map(tier => (
+                        {OUTCOMES.map(outcome => (
                             <Bar
-                                key={tier.key}
-                                dataKey={tier.key}
-                                name={tier.label}
-                                stackId="tier"
-                                fill={tier.color}
+                                key={outcome.key}
+                                dataKey={outcome.key}
+                                name={outcome.label}
+                                stackId="outcome"
+                                fill={outcome.color}
                                 maxBarSize={24}
-                                shape={segmentShape(tier.key)}
+                                shape={segmentShape(outcome.key)}
                                 isAnimationActive={false}
                             />
                         ))}

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
-import { anthropicClassify, DEFAULT_CLASSIFIER_MODEL, ShadowClassifier } from './classifier';
+import { anthropicClassify, Classifier, type ClassifierMode, DEFAULT_CLASSIFIER_MODEL } from './classifier';
 import { Gateway } from './engine';
 import { PolicyFile } from './rules';
 import { openStore, type Store } from './store';
@@ -22,8 +22,8 @@ export interface Runtime {
     store: Store;
     policyFile: PolicyFile;
     dbPath: string;
-    /** Present only when shadow mode is switched on. */
-    classifier?: ShadowClassifier;
+    /** Present only when the classifier is switched on (`CLASSIFIER=shadow` or `CLASSIFIER=live`). */
+    classifier?: Classifier;
 }
 
 const RUNTIME_KEY = Symbol.for('approval-gateway.runtime');
@@ -35,6 +35,8 @@ const RUNTIME_KEY = Symbol.for('approval-gateway.runtime');
  * - `GATEWAY_DB`: SQLite file (default `<workspace>/data/gateway.db`)
  * - `GATEWAY_POLICY`: policy file (default `<workspace>/policy.yaml`)
  * - `CLASSIFIER=shadow`: record classifier predictions (off by default: each one is a paid model call)
+ * - `CLASSIFIER=live`: as shadow, and the classifier may also approve actions of rules marked
+ *   `classifier: live` in the policy, once they have earned their record
  * - `CLASSIFIER_MODEL`: model id (default `claude-opus-5-5`)
  * - `CLASSIFIER_DAILY_CAP`: most model calls per day (default 200)
  */
@@ -45,28 +47,41 @@ export function getRuntime(): Runtime {
         const dbPath = process.env.GATEWAY_DB ?? join(root, 'data', 'gateway.db');
         const policyFile = new PolicyFile(process.env.GATEWAY_POLICY ?? join(root, 'policy.yaml'));
         const store = openStore(dbPath);
-        const classifier = createClassifierFromEnv(store, policyFile);
+        // The classifier and the gateway refer to each other, so the gateway is reached through a holder.
+        const link: { gateway?: Gateway } = {};
+        const classifier = createClassifierFromEnv(store, policyFile, (approvalId, by) =>
+            link.gateway ? link.gateway.autoApprove(approvalId, by) : null
+        );
         const gateway = new Gateway({
             store,
             policy: () => policyFile.get(),
             onNeedsReview: classifier ? action => classifier.enqueue(action) : undefined
         });
+        link.gateway = gateway;
         holder[RUNTIME_KEY] = { gateway, store, policyFile, dbPath, classifier };
     }
     return holder[RUNTIME_KEY];
 }
 
-function createClassifierFromEnv(store: Store, policyFile: PolicyFile): ShadowClassifier | undefined {
-    if (process.env.CLASSIFIER !== 'shadow') return undefined;
+function createClassifierFromEnv(
+    store: Store,
+    policyFile: PolicyFile,
+    approve: NonNullable<ConstructorParameters<typeof Classifier>[0]['approve']>
+): Classifier | undefined {
+    const setting = process.env.CLASSIFIER;
+    if (setting !== 'shadow' && setting !== 'live') return undefined;
+    const mode: ClassifierMode = setting;
     const dailyCap = Number(process.env.CLASSIFIER_DAILY_CAP ?? 200);
-    const classifier = new ShadowClassifier({
+    const classifier = new Classifier({
         store,
+        mode,
+        approve,
         policy: () => policyFile.get(),
         classify: anthropicClassify(),
         model: process.env.CLASSIFIER_MODEL || DEFAULT_CLASSIFIER_MODEL,
         dailyCap: Number.isFinite(dailyCap) && dailyCap >= 0 ? dailyCap : 200,
         log: message => console.error(`[approval-gateway] ${message}`)
     });
-    console.error(`[approval-gateway] classifier in shadow mode: ${classifier.model}, at most ${dailyCap} calls per day`);
+    console.error(`[approval-gateway] classifier in ${mode} mode: ${classifier.model}, at most ${dailyCap} calls per day`);
     return classifier;
 }

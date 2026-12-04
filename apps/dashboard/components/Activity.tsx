@@ -26,6 +26,20 @@ function outcome(action: ActionView): string {
         return 'Seen';
     }
     if (action.tier === 'deny') return 'Blocked';
+    if (action.tier === 'ask' && action.automated) {
+        switch (action.approvalStatus) {
+            case 'approved':
+                return 'Cleared by the classifier, not run yet';
+            case 'consumed':
+                return action.executedAt
+                    ? action.executionFailed
+                        ? 'Cleared by the classifier, ran, failed'
+                        : 'Cleared by the classifier and ran'
+                    : 'Cleared by the classifier';
+            default:
+                return 'Cleared by the classifier, not used in time';
+        }
+    }
     if (action.tier === 'ask') {
         switch (action.approvalStatus) {
             case 'pending':
@@ -112,6 +126,9 @@ export function Activity() {
                                         </td>
                                         <td>
                                             {outcome(action)}
+                                            {action.automated && action.approvalComment && (
+                                                <div className="muted small">{action.approvalComment}</div>
+                                            )}
                                             {action.mode === 'observe' && action.permissionMode && (
                                                 <div className="muted small">Permission mode: {action.permissionMode}</div>
                                             )}

@@ -34,6 +34,11 @@ interface Step {
     arguments: Record<string, unknown>;
 }
 
+// A different order on every run. Asking for the very same refund twice looks like a double
+// payment, and both a careful reviewer and the classifier treat it that way.
+const orderNumber = `A-${String(Date.now()).slice(-5)}`;
+const duplicateChargeAmount = 120 + (Date.now() % 9) * 10;
+
 const script: Step[] = [
     { label: 'Look up the customer', name: 'lookup_customer', arguments: { customerId: 'c-1001' } },
     {
@@ -49,7 +54,11 @@ const script: Step[] = [
     {
         label: 'Refund the duplicate charge',
         name: 'issue_refund',
-        arguments: { customerId: 'c-1001', amount: 180, reason: 'Duplicate charge on November invoice' }
+        arguments: {
+            customerId: 'c-1001',
+            amount: duplicateChargeAmount,
+            reason: `Duplicate charge on order #${orderNumber}, confirmed in billing`
+        }
     },
     {
         label: 'Email the customer about the refund',

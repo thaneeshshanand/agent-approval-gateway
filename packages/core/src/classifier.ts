@@ -4,8 +4,11 @@ import Anthropic from '@anthropic-ai/sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { z } from 'zod';
 
+import { eq } from 'drizzle-orm';
+
+import { clears, HUMAN_LABEL_SQL } from './autonomy';
 import type { Policy } from './rules';
-import { type ActionRow, predictions, type Store } from './store';
+import { type ActionRow, type Disposition, predictions, type Store } from './store';
 
 /** What the classifier is asked to produce for one action. */
 export const Verdict = z.object({
@@ -115,11 +118,20 @@ export function anthropicClassify(provided?: Anthropic): ClassifyFn {
     };
 }
 
-export interface ShadowClassifierOptions {
+export type ClassifierMode = 'shadow' | 'live';
+
+export interface ClassifierOptions {
     store: Store;
     policy: () => Policy;
     classify: ClassifyFn;
     model?: string;
+    /** `shadow` (default): record predictions only. `live`: also ask the gateway to approve what it clears. */
+    mode?: ClassifierMode;
+    /**
+     * Live mode only: ask the gateway to approve a pending approval. The gateway
+     * decides whether that is allowed (`Gateway.autoApprove`) and says what happened.
+     */
+    approve?: (approvalId: string, by: { model: string; reason: string }) => Disposition | null;
     /** Upper bound on model calls per calendar day, as a cost guard. */
     dailyCap?: number;
     now?: () => number;
@@ -127,18 +139,26 @@ export interface ShadowClassifierOptions {
 }
 
 /**
- * Shadow mode: for each action a human is asked about, record what the
- * classifier would have decided. Predictions are stored for comparison and
- * are never used to allow, deny or route anything.
+ * For each action a human is asked about, record what the classifier would
+ * have decided.
+ *
+ * In shadow mode that is all: predictions are stored for comparison and never
+ * allow, deny or route anything. In live mode, a prediction that clears the
+ * action is also offered to the gateway, which approves the pending approval
+ * only if the action's rule is switched to live and has earned its record.
+ * The classifier can only ever approve; it never rejects, and anything it
+ * does not clear stays with a person.
  */
-export class ShadowClassifier {
+export class Classifier {
     readonly model: string;
-    private readonly options: ShadowClassifierOptions;
+    readonly mode: ClassifierMode;
+    private readonly options: ClassifierOptions;
     private readonly now: () => number;
 
-    constructor(options: ShadowClassifierOptions) {
+    constructor(options: ClassifierOptions) {
         this.options = options;
         this.model = options.model ?? DEFAULT_CLASSIFIER_MODEL;
+        this.mode = options.mode ?? 'shadow';
         this.now = options.now ?? Date.now;
     }
 
@@ -176,11 +196,14 @@ export class ShadowClassifier {
 
         const prior = store.sqlite
             .prepare(
-                `SELECT a.args_json AS args, ap.comment,
-                        CASE WHEN ap.status = 'rejected' THEN 'rejected' ELSE 'approved' END AS outcome
-                 FROM approvals ap JOIN actions a ON a.id = ap.action_id
-                 WHERE a.tool = ? AND a.id != ? AND ap.status IN ('approved', 'consumed', 'rejected')
-                 ORDER BY ap.decided_at DESC LIMIT 8`
+                // Only decisions made by people. The classifier's own approvals are never its examples.
+                `SELECT args, comment, outcome FROM (
+                     SELECT a.args_json AS args, ap.comment, ap.decided_at AS decidedAt, ${HUMAN_LABEL_SQL} AS outcome
+                     FROM approvals ap JOIN actions a ON a.id = ap.action_id
+                     WHERE a.tool = ? AND a.id != ?
+                 )
+                 WHERE outcome IS NOT NULL
+                 ORDER BY decidedAt DESC LIMIT 8`
             )
             .all(action.tool, action.id) as PriorDecision[];
 
@@ -204,13 +227,15 @@ export class ShadowClassifier {
                 });
                 return;
             }
-            this.record(action, {
+            // The prediction is stored before anything is done with it.
+            const predictionId = this.record(action, {
                 model: this.model,
                 ...result.verdict,
                 latencyMs,
                 inputTokens: result.inputTokens,
                 outputTokens: result.outputTokens
             });
+            this.act(action, predictionId, result.verdict);
         } catch (error) {
             const kind =
                 error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError
@@ -228,13 +253,29 @@ export class ShadowClassifier {
         }
     }
 
+    /** Live mode: offer a clearing prediction to the gateway and note what it did with it. */
+    private act(action: ActionRow, predictionId: string, verdict: Verdict): void {
+        if (this.mode !== 'live' || !this.options.approve || !action.approvalId || !clears(verdict)) return;
+        try {
+            const disposition = this.options.approve(action.approvalId, { model: this.model, reason: verdict.reason });
+            if (disposition) {
+                this.options.store.db.update(predictions).set({ disposition }).where(eq(predictions.id, predictionId)).run();
+            }
+        } catch (error) {
+            // Failing to approve leaves the action with a person, which is the safe outcome.
+            this.options.log?.(`classifier could not approve ${action.tool}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+    }
+
     private record(
         action: ActionRow,
         prediction: Omit<typeof predictions.$inferInsert, 'id' | 'actionId' | 'createdAt'>
-    ): void {
+    ): string {
+        const id = randomUUID();
         this.options.store.db
             .insert(predictions)
-            .values({ id: randomUUID(), actionId: action.id, createdAt: this.now(), ...prediction })
+            .values({ id, actionId: action.id, createdAt: this.now(), ...prediction })
             .run();
+        return id;
     }
 }

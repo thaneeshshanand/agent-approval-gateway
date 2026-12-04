@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { buildSystemPrompt, type ClassifyFn, type ClassifyRequest, ShadowClassifier, type Verdict } from '../src/classifier';
+import { buildSystemPrompt, type ClassifyFn, type ClassifyRequest, Classifier, type Verdict } from '../src/classifier';
 import { Gateway } from '../src/engine';
 import { computeShadowStats, listDecidedApprovals, listPendingApprovals } from '../src/queries';
 import { parsePolicy } from '../src/rules';
@@ -38,7 +38,7 @@ function build(dailyCap = 200) {
         if (result instanceof Error) throw result;
         return { verdict: result, inputTokens: 900, outputTokens: 40 };
     };
-    const classifier = new ShadowClassifier({ store, policy: () => policy, classify, model: 'test-model', dailyCap, now: () => clock });
+    const classifier = new Classifier({ store, policy: () => policy, classify, model: 'test-model', dailyCap, now: () => clock });
     gateway = new Gateway({
         store,
         policy: () => policy,

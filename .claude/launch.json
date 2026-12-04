@@ -16,6 +16,14 @@
         "dev:shadow"
       ],
       "port": 3210
+    },
+    {
+      "name": "approval-gateway-live",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "dev:live"
+      ],
+      "port": 3210
     }
   ]
 }

@@ -1,9 +1,50 @@
 'use client';
 
-import type { ShadowStats } from '@approval-gateway/core';
+import type { RuleAutonomy, RuleAutonomyStatus, ShadowStats } from '@approval-gateway/core';
+import type { ReactNode } from 'react';
 
 import { formatDateTime, formatDuration, formatPercent, summariseArgs } from '@/lib/format';
 import { usePolling } from '@/lib/usePolling';
+
+const STATUS: Record<RuleAutonomyStatus, { label: string; color: string }> = {
+    live: { label: 'Live', color: 'var(--good)' },
+    waiting: { label: 'Live, waiting for record', color: 'var(--warning)' },
+    ready: { label: 'Ready', color: 'var(--accent)' },
+    shadow: { label: 'Shadow', color: 'var(--text-secondary)' }
+};
+
+const MODE_SUMMARY: Record<ShadowStats['mode'], string> = {
+    off: 'The classifier is switched off. Nothing is predicted and every action sent for review waits for a person.',
+    shadow: 'The classifier is running in shadow mode: it predicts what a person will decide and takes no action.',
+    live: 'The classifier is running in live mode: it approves what it clears on rules marked live that have earned their record. Everything else waits for a person.'
+};
+
+/** What has to happen next for this rule, in plain words. */
+function nextStep(rule: RuleAutonomy, stats: ShadowStats): ReactNode {
+    switch (rule.status) {
+        case 'live':
+            return (
+                <>
+                    Approving what it clears. {rule.autoApprovedLastHour} of {stats.bar?.maxAutoApprovalsPerHour ?? '–'} allowed this
+                    hour.
+                </>
+            );
+        case 'waiting':
+            return <>Still sent to a person: {rule.blockers.join('; ')}.</>;
+        case 'ready':
+            return rule.markedLive ? (
+                <>
+                    Marked live in the policy. Start the gateway with <code>pnpm dev:live</code> for it to take effect.
+                </>
+            ) : (
+                <>
+                    Record meets the bar. To hand it over, add <code>classifier: live</code> to this rule in <code>policy.yaml</code>.
+                </>
+            );
+        case 'shadow':
+            return <>{rule.blockers.join('; ')}.</>;
+    }
+}
 
 export function Shadow() {
     const { data: stats, error } = usePolling<ShadowStats>('/api/v1/shadow', 5000);
@@ -11,21 +52,22 @@ export function Shadow() {
         return (
             <div className="page-head">
                 <div>
-                    <h1>Shadow mode</h1>
+                    <h1>Classifier</h1>
                     <p className="muted">{error ? `Could not load: ${error}.` : 'Loading…'}</p>
                 </div>
             </div>
         );
     }
+    const needed = stats.bar?.minLabeledAllows ?? 0;
 
     return (
         <>
             <div className="page-head">
                 <div>
-                    <h1>Shadow mode</h1>
+                    <h1>Classifier</h1>
                     <p className="muted">
-                        The classifier predicts what a human will decide and takes no action. This page compares its predictions with
-                        the decisions people actually made.
+                        {MODE_SUMMARY[stats.mode]}
+                        {stats.model ? ` Model: ${stats.model}.` : ''}
                     </p>
                 </div>
             </div>
@@ -37,11 +79,11 @@ export function Shadow() {
                         <li>The classifier runs on each action that is sent to a human.</li>
                         <li>
                             It needs Claude API credentials on this machine: run <code>ant auth login</code>, or set{' '}
-                            <code>ANTHROPIC_API_KEY</code>, then restart <code>pnpm dev</code>.
+                            <code>ANTHROPIC_API_KEY</code>, then restart the gateway.
                         </li>
                         <li>
                             It is off by default because each prediction is a paid model call. Start the gateway with{' '}
-                            <code>pnpm dev:shadow</code> to switch it on.
+                            <code>pnpm dev:shadow</code> to record predictions, or <code>pnpm dev:live</code> to also let it approve.
                         </li>
                     </ul>
                 </div>
@@ -56,14 +98,19 @@ export function Shadow() {
                     </div>
                 </div>
                 <div className="card tile">
-                    <div className="label">Could have been automated</div>
-                    <div className="value">{stats.wouldAutomate}</div>
-                    <div className="detail">Classifier would allow; the human approved</div>
+                    <div className="label">Approved by the classifier</div>
+                    <div className="value">{stats.autoApproved}</div>
+                    <div className="detail">Cleared in live mode, no human asked</div>
                 </div>
                 <div className="card tile">
-                    <div className="label">Wrongly allowed</div>
+                    <div className="label">Could have been automated</div>
+                    <div className="value">{stats.wouldAutomate}</div>
+                    <div className="detail">Classifier would clear; the human approved</div>
+                </div>
+                <div className="card tile">
+                    <div className="label">Wrongly cleared</div>
                     <div className="value">{stats.falseAllow}</div>
-                    <div className="detail">Classifier would allow; the human rejected</div>
+                    <div className="detail">Classifier would clear; the human rejected</div>
                 </div>
                 <div className="card tile">
                     <div className="label">Predictions</div>
@@ -74,6 +121,77 @@ export function Shadow() {
                     </div>
                 </div>
             </div>
+
+            <h2 className="section-title">Rules</h2>
+            <div className="card">
+                {stats.byRule.length === 0 ? (
+                    <div className="empty">
+                        {stats.model
+                            ? 'The policy has no rule the classifier could act on. Only rules that ask a human, and are not marked irreversible, qualify.'
+                            : 'Rules appear here once the classifier has run.'}
+                    </div>
+                ) : (
+                    <div className="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Rule</th>
+                                    <th>Status</th>
+                                    <th>Record</th>
+                                    <th className="num">Checked by a human</th>
+                                    <th className="num">Wrongly cleared</th>
+                                    <th className="num">Approved by classifier</th>
+                                    <th className="num">Spot checks</th>
+                                    <th>Next step</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {stats.byRule.map(rule => {
+                                    const progress = needed > 0 ? Math.min(1, rule.labeledAllows / needed) : 0;
+                                    return (
+                                        <tr key={rule.ruleId}>
+                                            <td>
+                                                <span className="mono">{rule.ruleId}</span>
+                                                {rule.description && <div className="muted small">{rule.description}</div>}
+                                            </td>
+                                            <td className="nowrap">
+                                                <span className="chip">
+                                                    <span className="dot" style={{ background: STATUS[rule.status].color }} />
+                                                    {STATUS[rule.status].label}
+                                                </span>
+                                            </td>
+                                            <td>
+                                                <div
+                                                    className="meter"
+                                                    role="img"
+                                                    aria-label={`${rule.labeledAllows} of the ${needed} human decisions needed`}
+                                                >
+                                                    <span style={{ width: `${progress * 100}%` }} />
+                                                </div>
+                                            </td>
+                                            <td className="num nowrap">
+                                                {rule.labeledAllows} of {needed}
+                                            </td>
+                                            <td className="num">{rule.wrongAllows}</td>
+                                            <td className="num">{rule.autoApproved}</td>
+                                            <td className="num">{rule.spotChecks}</td>
+                                            <td className="status-note">{nextStep(rule, stats)}</td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+            </div>
+            {stats.bar && (
+                <p className="muted small" style={{ marginTop: 8 }}>
+                    A rule&rsquo;s record is the last {stats.bar.window} actions the classifier would have cleared that a human then
+                    decided. It needs {stats.bar.minLabeledAllows} of them with at most {stats.bar.maxWrongAllows} rejected. Once live,{' '}
+                    {formatPercent(stats.bar.spotCheckRate)} of what it would approve still goes to a human, unmarked, so the record
+                    keeps being tested. These numbers are set under <code>defaults.classifier</code> in <code>policy.yaml</code>.
+                </p>
+            )}
 
             <h2 className="section-title">By tool</h2>
             <div className="card">
@@ -89,7 +207,7 @@ export function Shadow() {
                                     <th className="num">Rate</th>
                                     <th className="num">Decided by a human</th>
                                     <th className="num">Could automate</th>
-                                    <th className="num">Wrongly allowed</th>
+                                    <th className="num">Wrongly cleared</th>
                                     <th className="num">Needlessly escalated</th>
                                 </tr>
                             </thead>
@@ -130,7 +248,7 @@ export function Shadow() {
                                         <th>Model</th>
                                         <th className="num">Agreement</th>
                                         <th className="num">Decided by a human</th>
-                                        <th className="num">Wrongly allowed</th>
+                                        <th className="num">Wrongly cleared</th>
                                         <th className="num">Median response time</th>
                                     </tr>
                                 </thead>
@@ -177,7 +295,8 @@ export function Shadow() {
                                         <td className="mono">{row.tool}</td>
                                         <td className="args">{summariseArgs(row.args)}</td>
                                         <td className="nowrap">{row.human === 'approved' ? 'Approved' : 'Rejected'}</td>
-                                        <td className="nowrap">{row.verdict === 'allow' ? 'Would allow' : 'Would ask a human'}</td>
+                                        {/* A disagreement is one of two things: cleared what was rejected, or escalated what was approved. */}
+                                        <td className="nowrap">{row.human === 'rejected' ? 'Would clear' : 'Would ask a human'}</td>
                                         <td>{row.reason ?? '–'}</td>
                                     </tr>
                                 ))}

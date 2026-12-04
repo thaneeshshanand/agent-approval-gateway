@@ -18,6 +18,17 @@ const OUTCOME_LABEL: Record<string, string> = {
     expired: 'Expired (denied)'
 };
 
+function outcomeLabel(approval: ApprovalView): string {
+    if (approval.automated) {
+        if (approval.status === 'approved') return 'Cleared by the classifier, not run yet';
+        if (approval.status === 'consumed') return 'Cleared by the classifier and run';
+        return 'Cleared by the classifier, not used in time';
+    }
+    // A person approved it, but the agent did not use the approval before it went stale.
+    if (approval.status === 'expired' && approval.decidedAt) return 'Approved, not used in time';
+    return OUTCOME_LABEL[approval.status] ?? approval.status;
+}
+
 function PendingCard({ approval, now, onDecided }: { approval: ApprovalView; now: number; onDecided: () => void }) {
     const [comment, setComment] = useState('');
     const [busy, setBusy] = useState(false);
@@ -174,7 +185,7 @@ export function Inbox() {
                                     <th>Arguments</th>
                                     <th>Outcome</th>
                                     <th className="num">Time to decide</th>
-                                    <th>Classifier (shadow)</th>
+                                    <th>Classifier</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -187,9 +198,11 @@ export function Inbox() {
                                         </td>
                                         <td className="args">{summariseArgs(approval.args)}</td>
                                         <td>
-                                            {OUTCOME_LABEL[approval.status] ?? approval.status}
+                                            {outcomeLabel(approval)}
                                             {approval.decidedBy && <div className="muted small">by {approval.decidedBy}</div>}
-                                            {approval.comment && <div className="muted small">&ldquo;{approval.comment}&rdquo;</div>}
+                                            {approval.comment && !approval.automated && (
+                                                <div className="muted small">&ldquo;{approval.comment}&rdquo;</div>
+                                            )}
                                         </td>
                                         <td className="num">
                                             {approval.decidedAt ? formatDuration(approval.decidedAt - approval.requestedAt) : '–'}
@@ -198,7 +211,12 @@ export function Inbox() {
                                             {approval.prediction ? (
                                                 approval.prediction.verdict === 'allow' || approval.prediction.verdict === 'escalate' ? (
                                                     <>
-                                                        Would have {approval.prediction.verdict === 'allow' ? 'allowed' : 'asked a human'}
+                                                        {approval.automated
+                                                            ? 'Cleared it'
+                                                            : `Would have ${approval.prediction.verdict === 'allow' ? 'allowed' : 'asked a human'}`}
+                                                        {approval.prediction.disposition === 'spot_check' && (
+                                                            <div className="muted small">Sent to you as a spot check</div>
+                                                        )}
                                                         {approval.prediction.reason && (
                                                             <div className="muted small">{approval.prediction.reason}</div>
                                                         )}
@@ -219,6 +237,7 @@ export function Inbox() {
             </div>
             <p className="muted small" style={{ marginTop: 8 }}>
                 The classifier&rsquo;s prediction is hidden until you decide, so it cannot sway the decision it is being compared against.
+                Spot checks are not marked for the same reason.
             </p>
         </>
     );

@@ -68,12 +68,17 @@ export const approvals = sqliteTable(
         comment: text('comment'),
         consumedAt: integer('consumed_at'),
         /** How many times the agent asked for this action while it was pending or rejected. */
-        attempts: integer('attempts').notNull().default(1)
+        attempts: integer('attempts').notNull().default(1),
+        /** Approved by the classifier in live mode, not by a person. Never counts as a human label. */
+        automated: integer('automated', { mode: 'boolean' }).notNull().default(false)
     },
     table => [index('approvals_hash').on(table.actionHash), index('approvals_status').on(table.status)]
 );
 
-/** Classifier output per action. Shadow mode: recorded, never acted on. */
+/** What the classifier did with a prediction in live mode. Null in shadow mode. */
+export type Disposition = 'approved' | 'spot_check' | 'not_eligible' | 'rate_limited';
+
+/** Classifier output per action. In shadow mode it is recorded and never acted on. */
 export const predictions = sqliteTable(
     'predictions',
     {
@@ -87,7 +92,8 @@ export const predictions = sqliteTable(
         reason: text('reason'),
         latencyMs: integer('latency_ms'),
         inputTokens: integer('input_tokens'),
-        outputTokens: integer('output_tokens')
+        outputTokens: integer('output_tokens'),
+        disposition: text('disposition').$type<Disposition>()
     },
     table => [index('predictions_action').on(table.actionId)]
 );
@@ -148,7 +154,8 @@ CREATE TABLE IF NOT EXISTS approvals (
     decided_by TEXT,
     comment TEXT,
     consumed_at INTEGER,
-    attempts INTEGER NOT NULL DEFAULT 1
+    attempts INTEGER NOT NULL DEFAULT 1,
+    automated INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS approvals_hash ON approvals (action_hash);
 CREATE INDEX IF NOT EXISTS approvals_status ON approvals (status);
@@ -164,7 +171,8 @@ CREATE TABLE IF NOT EXISTS predictions (
     reason TEXT,
     latency_ms INTEGER,
     input_tokens INTEGER,
-    output_tokens INTEGER
+    output_tokens INTEGER,
+    disposition TEXT
 );
 CREATE INDEX IF NOT EXISTS predictions_action ON predictions (action_id);
 `;
@@ -176,5 +184,21 @@ export function openStore(path: string): Store {
     if (path !== ':memory:') sqlite.pragma('journal_mode = WAL');
     sqlite.pragma('busy_timeout = 5000');
     sqlite.exec(DDL);
+    addMissingColumns(sqlite);
     return { db: drizzle(sqlite, { schema }), sqlite, close: () => sqlite.close() };
+}
+
+/** Columns added after the first release. A database created earlier gets them on open. */
+const ADDED_COLUMNS: Array<{ table: string; column: string; definition: string }> = [
+    { table: 'approvals', column: 'automated', definition: 'INTEGER NOT NULL DEFAULT 0' },
+    { table: 'predictions', column: 'disposition', definition: 'TEXT' }
+];
+
+function addMissingColumns(sqlite: Database.Database): void {
+    for (const { table, column, definition } of ADDED_COLUMNS) {
+        const existing = sqlite.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+        if (!existing.some(row => row.name === column)) {
+            sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+        }
+    }
 }

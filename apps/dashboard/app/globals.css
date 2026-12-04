@@ -10,10 +10,15 @@
     --border: rgba(11, 11, 11, 0.1);
     --accent: #257de0;
     --accent-ink: #1757ac;
-    /* Tier series, fixed order: allow, ask, deny. Validated for colour-blind separation. */
+    /*
+     * Chart series. Each colour belongs to one outcome everywhere: 1 allowed by a rule, 2 sent to
+     * a human, 3 denied, 4 cleared by the classifier. Validated for colour-blind separation in the
+     * stacking order used by the chart (4, 1, 2, 3), in both modes.
+     */
     --series-1: #257de0;
     --series-2: #f47230;
     --series-3: #00b894;
+    --series-4: #f2a600;
     /* Status colours: only for things that are good or bad, always with a label. */
     --good: #0aac23;
     --good-ink: #006c10;
@@ -39,6 +44,7 @@
         --series-1: #338ced;
         --series-2: #e76624;
         --series-3: #00a888;
+        --series-4: #d28e05;
         --good-ink: #53c556;
         --critical-ink: #eb6263;
         --shadow: none;
@@ -596,6 +602,17 @@ code,
     border: 1px solid var(--border);
     background: var(--surface-1);
     margin-bottom: 12px;
+}
+
+.callout code,
+td code {
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--surface-2);
+}
+
+.status-note {
+    max-width: 340px;
 }
 
 .callout ol,

@@ -9,7 +9,7 @@ const LINKS = [
     { href: '/', label: 'Overview' },
     { href: '/inbox', label: 'Inbox' },
     { href: '/activity', label: 'Activity' },
-    { href: '/shadow', label: 'Shadow mode' }
+    { href: '/shadow', label: 'Classifier' }
 ];
 
 export function Nav() {

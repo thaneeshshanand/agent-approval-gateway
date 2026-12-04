@@ -1,3 +1,4 @@
+export * from './autonomy';
 export * from './classifier';
 export * from './engine';
 export * from './hash';
