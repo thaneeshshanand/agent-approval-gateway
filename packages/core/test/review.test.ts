@@ -4,6 +4,7 @@ import { Gateway } from '../src/engine';
 import { typedMessages } from '../evals/backfill-messages';
 import {
     awaitingJudgement,
+    judgeContext,
     awaitingModelReview,
     buildReviewerPrompt,
     policyHash,
@@ -229,6 +230,23 @@ describe('a model reviewer standing in for the person', () => {
         expect(prompt).toContain('<latest_plan_the_developer_approved_before>\nPlan A: add the SDK');
         // The rejected plan still appears as one of the agent's actions, marked as having no result.
         expect(prompt).toContain('Plan B: delete everything"} (no result recorded)');
+    });
+
+    it('gives a judge the message and the approved plan in the plan variant only', () => {
+        say('What next?');
+        const before = act('ls');
+        clock += 1000;
+        gateway.observeClaudeCode({ hook_event_name: 'PreToolUse', session_id: 's1', tool_name: 'ExitPlanMode', tool_input: { plan: 'Plan A: add the SDK' }, tool_use_id: 'plan-a' });
+        gateway.observeClaudeCode({ hook_event_name: 'PostToolUse', session_id: 's1', tool_name: 'ExitPlanMode', tool_input: { plan: 'Plan A: add the SDK' }, tool_use_id: 'plan-a' });
+        const after = act('pnpm add sdk');
+        const row = (actionId: string) => ({
+            actionId,
+            context: (store.sqlite.prepare(`SELECT context FROM actions WHERE id = ?`).get(actionId) as { context: string | null }).context
+        });
+        expect(judgeContext(store, row(after), 'no-context')).toBeNull();
+        expect(judgeContext(store, row(after), 'context')).toMatch(/What next\?$/);
+        expect(judgeContext(store, row(after), 'plan')).toMatch(/What next\?\n\nThe latest plan the user approved before this action.*: Plan A: add the SDK$/);
+        expect(judgeContext(store, row(before), 'plan')).toMatch(/: \(none recorded\)$/);
     });
 
     it('says so when nothing was recorded around the action', () => {

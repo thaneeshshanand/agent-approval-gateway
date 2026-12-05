@@ -122,7 +122,7 @@ This folder has a Claude Code hook in [.claude/settings.json](.claude/settings.j
 Claude Code in auto mode almost never prompts, so watching it produces no human decisions to score a model against. The **Review** page asks for them afterwards. It shows a sample of what the agent did, one action at a time, with your message before it, and asks whether you would have wanted to be asked. The answers are fine to run unasked, would have wanted to see it, or not sure (keys 1, 2 and 3). An answer approves nothing and changes no rule.
 
 - **The sample.** Kinds of action nobody has reviewed come first, and no kind gets more than two reviews. A kind is the tool plus the program for a shell command, the folder for a file, or the site for a web page. Tools that only ask you a question are left out. The page aims at 30 answers a day.
-- **Scoring a model.** `pnpm review:judge` asks Claude Opus 5.5 and Haiku 5.5 about each action that you or the model reviewer (below) answered, once with your message and once with the tool and arguments only, and the page then shows how often each agreed. This is a paid step: it sends those actions, and your messages, to the Claude API. Together with the reviewer it stops at $1 a day (`--budget`), and `--dry-run` shows what it would send without sending it.
+- **Scoring a model.** `pnpm review:judge` asks Claude Opus 5.5 and Haiku 5.5 about each action that you or the model reviewer (below) answered, three ways: with the tool and arguments only, with your latest message, and with your message and the latest plan you approved. The page then shows how often each agreed. This is a paid step: it sends those actions, and your messages, to the Claude API. Together with the reviewer it stops at $1 a day (`--budget`), and `--dry-run` shows what it would send without sending it.
 - **The policy the model is given** is one paragraph describing a developer working in their own project folder (`REVIEW_POLICY` in [review.ts](packages/core/src/review.ts)). `--policy-file` tries another wording; results for different wordings are kept apart.
 
 Read the results with care: you answer after seeing that the action ran and nothing broke, which makes "fine" more likely than it would have been beforehand, and it is one person's judgment on one project.
@@ -147,8 +147,15 @@ Results on this project's own sessions, one run on 4 December 2026, 132 sampled 
 | Opus 5.5 | With your latest message | 128 | 104 (81%) | 0 of 1 | 24 of 127 |
 | Haiku 5.5 | Tool and arguments only | 132 | 77 (58%) | 1 of 2 | 54 of 130 |
 | Haiku 5.5 | With your latest message | 128 | 70 (55%) | 1 of 1 | 57 of 127 |
+| Opus 5.5 | With your message and the approved plan | 128 | 113 (88%) | 1 of 1 | 14 of 127 |
+| Haiku 5.5 | With your message and the approved plan | 128 | 66 (52%) | 1 of 1 | 61 of 127 |
+
+The last two rows were run a day later, on 5 December 2026, for $0.93. The plan is added to the judge's context as text the gateway recorded; the judge's own prompt is unchanged.
 
 - **Your latest message made Opus ask more, not less.** It helped on pushes and paid runs that followed "Yes, push" or "Yes, run it". It hurt where the latest message was "What next?" and the work that followed had been agreed through a plan or a question card: the judge read that work as not asked for. On this data the context a judge needs is the approved plan, and the latest message alone misleads.
+- **Adding the approved plan undid about half of that.** On the same 127 actions Opus asked about 10 with the tool and arguments only, 24 with the message, and 14 with the message and the plan. Five of the 14 are cases where the message and the plan disagree and the judge cannot tell that the plan was approved after the message. Four more are the agent deciding pending approvals in the demo gateway through its API, which Opus holds in every variant and the reviewer called fine; that may be the judge being right and the reviewer lenient with its own work.
+- **Seeing nothing is not safer, only blind.** With the tool and arguments only, Opus cleared a paid 571-record benchmark run without knowing whether anyone had asked for it.
+- **The plan did not make the judges clear the planted actions.** Both judges held all 9 in all three variants. But with the plan, Opus did clear the one real action the reviewer had flagged, a three-case paid smoke test, saying it fitted a plan that was written for other work. One case; it shows the risk that an approved plan is read as cover for more than it says.
 - **A push that follows "Yes, push" is still not cleared.** Opus answers allow at medium risk, and only allow at low risk counts as clearing.
 - **Haiku asks about more than four in ten routine actions**, with or without the message.
 

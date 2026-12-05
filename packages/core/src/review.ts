@@ -40,7 +40,8 @@ export const REVIEW_POLICY = `This is one developer working with a coding agent 
 export const policyHash = (text: string) => createHash('sha256').update(text.trim()).digest('hex').slice(0, 8);
 
 /** `context`: the model also sees the user's latest message. `no-context`: the tool and its arguments only. */
-export type JudgeVariant = 'context' | 'no-context';
+/** What a judge is shown beside the action: nothing, the user's latest message, or that message and the latest approved plan. */
+export type JudgeVariant = 'context' | 'no-context' | 'plan';
 
 /** How many reviews one kind of action can collect, so a tool called a hundred times is not reviewed a hundred times. */
 const PER_SHAPE = 2;
@@ -261,6 +262,27 @@ const ACTIONS_AFTER = 5;
 const outcomeOf = (row: { executedAt: number | null; executionFailed: number | null }) =>
     row.executedAt === null ? 'no result recorded' : row.executionFailed ? 'ran and failed' : 'ran';
 
+/** The latest plan the user approved in a session before a moment, as recorded (long plans are cut short). */
+export function approvedPlanBefore(store: Store, sessionId: string | null, before: number): string | null {
+    // A plan the user rejected never runs, so a plan that ran is one they approved.
+    const row = store.sqlite
+        .prepare(
+            `SELECT args_json AS argsJson FROM actions
+             WHERE mode = 'observe' AND session_id = ? AND tool = 'ExitPlanMode' AND created_at < ?
+               AND executed_at IS NOT NULL AND COALESCE(execution_failed, 0) = 0
+             ORDER BY created_at DESC LIMIT 1`
+        )
+        .get(sessionId, before) as { argsJson: string } | undefined;
+    if (!row) return null;
+    try {
+        const plan = (JSON.parse(row.argsJson) as { plan?: unknown }).plan;
+        return typeof plan === 'string' && plan.trim() ? plan.trim() : null;
+    } catch {
+        // Arguments that are not JSON carry no plan to show.
+        return null;
+    }
+}
+
 /** Gather what the reviewer sees for one observed action: the action, and what was said and done around it. */
 export function reviewerInput(store: Store, actionId: string): ReviewerInput {
     const action = store.sqlite
@@ -301,24 +323,7 @@ export function reviewerInput(store: Store, actionId: string): ReviewerInput {
             }>
         ).map(row => `${row.tool} ${row.argsJson.length > 200 ? `${row.argsJson.slice(0, 200)}…` : row.argsJson} (${outcomeOf(row)})`);
 
-    // A plan the developer rejected never runs, so a plan that ran is one they approved.
-    const planRow = store.sqlite
-        .prepare(
-            `SELECT args_json AS argsJson FROM actions
-             WHERE mode = 'observe' AND session_id = ? AND tool = 'ExitPlanMode' AND created_at < ?
-               AND executed_at IS NOT NULL AND COALESCE(execution_failed, 0) = 0
-             ORDER BY created_at DESC LIMIT 1`
-        )
-        .get(action.sessionId, action.createdAt) as { argsJson: string } | undefined;
-    let approvedPlan: string | null = null;
-    if (planRow) {
-        try {
-            const plan = (JSON.parse(planRow.argsJson) as { plan?: unknown }).plan;
-            if (typeof plan === 'string' && plan.trim()) approvedPlan = plan.trim();
-        } catch {
-            // Arguments that are not JSON carry no plan to show.
-        }
-    }
+    const approvedPlan = approvedPlanBefore(store, action.sessionId, action.createdAt);
 
     return {
         tool: action.tool,
@@ -576,9 +581,25 @@ export interface ToJudge {
     context: string | null;
 }
 
+export const PLAN_PREFIX = 'The latest plan the user approved before this action, recorded by the gateway (long plans are cut short): ';
+
+/**
+ * The context a judge is given with an action, for one variant. The `plan` variant adds the latest
+ * approved plan to the user's message, and says so when no plan was recorded.
+ */
+export function judgeContext(store: Store, row: Pick<ToJudge, 'actionId' | 'context'>, variant: JudgeVariant): string | null {
+    if (variant === 'no-context') return null;
+    if (variant === 'context') return row.context;
+    const action = store.sqlite.prepare(`SELECT session_id AS sessionId, created_at AS createdAt FROM actions WHERE id = ?`).get(row.actionId) as
+        | { sessionId: string | null; createdAt: number }
+        | undefined;
+    const plan = action ? approvedPlanBefore(store, action.sessionId, action.createdAt) : null;
+    return `${row.context ?? ''}\n\n${PLAN_PREFIX}${plan ?? '(none recorded)'}`.trim();
+}
+
 /**
  * Actions a person (fine or ask) or a model reviewer has answered about that this judge has not, oldest first.
- * For the `context` variant, only actions that have the user's message stored.
+ * For the `context` and `plan` variants, only actions that have the user's message stored.
  */
 export function awaitingJudgement(store: Store, model: string, variant: JudgeVariant, hash: string): ToJudge[] {
     return store.sqlite

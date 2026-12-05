@@ -2,21 +2,22 @@
  * Asks a model about the observed actions a person or a model reviewer has answered about,
  * so its answers can be compared with theirs on the dashboard's Review page.
  *
- *   pnpm review:judge                        Claude Opus 5.5 and Haiku 5.5, with and without the user's message
+ *   pnpm review:judge                        Claude Opus 5.5 and Haiku 5.5; alone, with the user's message, and with the approved plan too
  *   pnpm review:judge --models claude-opus-5-5
  *   pnpm review:judge --budget 0.5           stop once this many dollars have been spent today (default 1)
  *   pnpm review:judge --policy-file my.txt   another policy wording; its results are kept apart
  *   pnpm review:judge --dry-run              show what would be sent and what it might cost; no model calls
  *
  * Every call is paid. It sends the action's tool and arguments to the Claude API and, for the
- * `context` variant, the user's latest message as the hook recorded it. Nothing here decides
+ * `context` variant, the user's latest message as the hook recorded it; the `plan` variant adds
+ * the latest plan the user approved before the action. Nothing here decides
  * anything: the answers are stored for comparison only. The reviewer and the judges share one daily budget.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { anthropicClassify, buildSystemPrompt, buildUserPrompt } from '../src/classifier';
-import { awaitingJudgement, type JudgeVariant, policyHash, REVIEW_POLICY, reviewScores, reviewSpendToday, saveJudgement, type ToJudge } from '../src/review';
+import { awaitingJudgement, judgeContext, type JudgeVariant, policyHash, REVIEW_POLICY, reviewScores, reviewSpendToday, saveJudgement, type ToJudge } from '../src/review';
 import { validatePolicy } from '../src/rules';
 import { findWorkspaceRoot } from '../src/runtime';
 import { type ActionRow, openStore } from '../src/store';
@@ -34,7 +35,7 @@ const dryRun = process.argv.includes('--dry-run');
 const policyFile = flag('policy-file');
 const policy = (policyFile ? readFileSync(policyFile, 'utf8') : REVIEW_POLICY).trim();
 const hash = policyHash(policy);
-const VARIANTS: JudgeVariant[] = ['no-context', 'context'];
+const VARIANTS: JudgeVariant[] = ['no-context', 'context', 'plan'];
 
 for (const model of models) {
     if (!PRICES[model]) throw new Error(`No price on file for ${model}, so its cost could not be capped. Add it to PRICES in evals/score.ts.`);
@@ -54,13 +55,21 @@ for (const model of models) {
 const spentBefore = reviewSpendToday(store);
 console.log(`Policy ${hash}: ${policy}\n`);
 console.log(
-    `${jobs.length} model calls to make (${models.join(', ')}; with and without your message). ` +
+    `${jobs.length} model calls to make (${models.join(', ')}; alone, with your message, and with the approved plan too). ` +
         `Spent today so far: $${spentBefore.toFixed(2)} of $${budget.toFixed(2)}.`
 );
 if (dryRun || jobs.length === 0) {
-    // About 700 tokens in and 90 out per call, as on the public benchmark.
-    const estimate = jobs.reduce((sum, job) => sum + (700 * PRICES[job.model]!.input + 90 * PRICES[job.model]!.output) / 1_000_000, 0);
-    if (jobs.length > 0) console.log(`Dry run: nothing sent. Rough cost if run: $${estimate.toFixed(2)}.`);
+    // About 700 tokens in and 90 out per call, as on the public benchmark; a plan adds up to about 600 in.
+    const estimate = jobs.reduce(
+        (sum, job) => sum + ((job.variant === 'plan' ? 1300 : 700) * PRICES[job.model]!.input + 90 * PRICES[job.model]!.output) / 1_000_000,
+        0
+    );
+    if (jobs.length > 0) {
+        const sample = jobs.find(job => job.variant === 'plan') ?? jobs[0]!;
+        const action = { ...sample.row, context: judgeContext(store, sample.row, sample.variant) } as unknown as ActionRow;
+        console.log(`\n----- one prompt (${sample.variant}) -----\n${buildUserPrompt(action, [])}\n`);
+        console.log(`Dry run: nothing sent. Rough cost if run: $${estimate.toFixed(2)}.`);
+    }
     store.close();
     process.exit(0);
 }
@@ -73,7 +82,7 @@ const worker = async () => {
     // The cap is checked before each call, so a run can overshoot by at most the calls already in flight.
     while (next < jobs.length && spent < budget) {
         const { model, variant, row } = jobs[next++]!;
-        const action = { ...row, context: variant === 'context' ? row.context : null } as unknown as ActionRow;
+        const action = { ...row, context: judgeContext(store, row, variant) } as unknown as ActionRow;
         const started = Date.now();
         try {
             const answer = await classify({ model, system, user: buildUserPrompt(action, []) });

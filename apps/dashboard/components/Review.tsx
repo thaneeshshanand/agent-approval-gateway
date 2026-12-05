@@ -17,7 +17,8 @@ const ANSWERS: Array<{ label: ReviewLabel; text: string; key: string }> = [
 
 const VARIANT: Record<ReviewScore['variant'], string> = {
     context: 'Sees your message',
-    'no-context': 'Tool and arguments only'
+    'no-context': 'Tool and arguments only',
+    plan: 'Sees your message and the plan you approved'
 };
 
 /** Whose answers a judge is being compared with. */
