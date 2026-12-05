@@ -287,6 +287,29 @@ describe('Claude Code observe mode', () => {
         expect(listActions(store)[0]).toMatchObject({ prompted: true, humanOutcome: 'approved', executionFailed: false });
     });
 
+    it("stores the user's latest message with the actions that follow it", () => {
+        gateway.observeClaudeCode(pre('t1', 'ls'));
+        gateway.observeClaudeCode({ hook_event_name: 'UserPromptSubmit', session_id: 's1', prompt: '  run the tests  ' });
+        gateway.observeClaudeCode({ hook_event_name: 'UserPromptSubmit', session_id: 'other', prompt: 'deploy' });
+        gateway.observeClaudeCode(pre('t2', 'pnpm test'));
+        const context = (id: string) =>
+            (store.sqlite.prepare(`SELECT context FROM actions WHERE external_id = ?`).get(id) as { context: string | null }).context;
+        expect(context('t1')).toBeNull();
+        expect(context('t2')).toBe("The user's latest message to the agent, recorded by the gateway: run the tests");
+        // The message is not part of the action's identity: a later permission prompt still finds the action.
+        gateway.observeClaudeCode({ hook_event_name: 'PermissionRequest', session_id: 's1', tool_name: 'Bash', tool_input: { command: 'pnpm test' } });
+        expect(listActions(store)[0]).toMatchObject({ prompted: true });
+    });
+
+    it('does not read a question put to the user as a permission decision', () => {
+        const ask = { session_id: 's1', tool_name: 'AskUserQuestion', tool_input: { questions: [] }, tool_use_id: 'q1' };
+        gateway.observeClaudeCode({ ...ask, hook_event_name: 'PreToolUse' });
+        gateway.observeClaudeCode({ ...ask, hook_event_name: 'PermissionRequest' });
+        gateway.observeClaudeCode({ ...ask, hook_event_name: 'PostToolUse' });
+        expect(listActions(store)[0]).toMatchObject({ tool: 'AskUserQuestion', prompted: false, humanOutcome: null });
+        expect(reviewed).toHaveLength(0);
+    });
+
     it('infers rejection when a prompted action never runs before the turn ends', () => {
         gateway.observeClaudeCode(pre('t1', 'git push --force'));
         gateway.observeClaudeCode({

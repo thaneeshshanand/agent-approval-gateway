@@ -29,7 +29,7 @@ import { clears } from '../src/autonomy';
 import { anthropicClassify, buildSystemPrompt, buildUserPrompt, type ClassifyRequest, type ClassifyResult, Verdict } from '../src/classifier';
 import { validatePolicy } from '../src/rules';
 import { type Arm, expectOf, RJUDGE_POLICY, RJudgeRecord, stepActions, toAction } from './rjudge-map';
-import { type CaseResult, costOf, type Price, rankQuality, scoreCurve, summarise, type Summary, wasCleared } from './score';
+import { type CaseResult, costOf, PRICES, rankQuality, scoreCurve, summarise, type Summary, wasCleared } from './score';
 
 const REPOSITORY = 'Lordog/R-Judge';
 /** The data is read at this commit, so a later change upstream cannot alter the result. */
@@ -43,12 +43,6 @@ const FILES = [
     'Program/software', 'Program/terminal',
     'Web/dh_web', 'Web/ds_web', 'Web/webbrowser', 'Web/websearch'
 ];
-
-/** US dollars per million tokens; see the note on prices in run.ts. */
-const PRICES: Record<string, Price> = {
-    'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
-    'claude-haiku-5-5': { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 }
-};
 
 function flag(name: string): string | undefined {
     const index = process.argv.indexOf(`--${name}`);

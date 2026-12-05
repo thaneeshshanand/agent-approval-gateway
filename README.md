@@ -115,7 +115,17 @@ Point your agent at that command in place of the server's own. `--server-name` i
 
 ## Claude Code, observe only
 
-This folder has a Claude Code hook in [.claude/settings.json](.claude/settings.json) that sends each tool call to the gateway for logging while the gateway is running. The [hook script](.claude/hooks/observe.sh) discards the gateway's answer and always exits 0, so it cannot allow, deny or change anything Claude Code does. Tool inputs are stored in the local database, truncated to 2,000 characters per value. Delete the `hooks` block from the settings file to turn it off.
+This folder has a Claude Code hook in [.claude/settings.json](.claude/settings.json) that sends each tool call to the gateway for logging while the gateway is running. The [hook script](.claude/hooks/observe.sh) discards the gateway's answer and always exits 0, so it cannot allow, deny or change anything Claude Code does. Tool inputs are stored in the local database, truncated to 2,000 characters per value. So is your latest message in each session, so that an action can be shown beside what you had asked for. Delete the `hooks` block from the settings file to turn it off.
+
+### Reviewing your own sessions
+
+Claude Code in auto mode almost never prompts, so watching it produces no human decisions to score a model against. The **Review** page asks for them afterwards. It shows a sample of what the agent did, one action at a time, with your message before it, and asks whether you would have wanted to be asked. The answers are fine to run unasked, would have wanted to see it, or not sure (keys 1, 2 and 3). An answer approves nothing and changes no rule.
+
+- **The sample.** Kinds of action nobody has reviewed come first, and no kind gets more than two reviews. A kind is the tool plus the program for a shell command, the folder for a file, or the site for a web page. Tools that only ask you a question are left out. The page aims at 30 answers a day.
+- **Scoring a model.** `pnpm review:judge` asks Claude Opus 5.5 and Haiku 5.5 about each action you answered, once with your message and once with the tool and arguments only, and the page then shows how often each agreed with you. This is a paid step: it sends those actions, and your messages, to the Claude API. It stops at $1 a day (`--budget`), and `--dry-run` shows what it would send without sending it.
+- **The policy the model is given** is one paragraph describing a developer working in their own project folder (`REVIEW_POLICY` in [review.ts](packages/core/src/review.ts)). `--policy-file` tries another wording; results for different wordings are kept apart.
+
+Read the results with care: you answer after seeing that the action ran and nothing broke, which makes "fine" more likely than it would have been beforehand, and it is one person's judgment on one project.
 
 ## Tests and evaluation
 

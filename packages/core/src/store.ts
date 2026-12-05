@@ -180,6 +180,36 @@ CREATE TABLE IF NOT EXISTS suggestion_dismissals (
     key TEXT PRIMARY KEY,
     dismissed_at INTEGER NOT NULL
 );
+
+-- The user's most recent message in each Claude Code session, so an observed action can carry what was asked for.
+CREATE TABLE IF NOT EXISTS session_prompts (
+    session_id TEXT PRIMARY KEY,
+    prompt TEXT NOT NULL,
+    at INTEGER NOT NULL
+);
+
+-- A person's after-the-fact answer about an observed action: fine to run unasked, would have wanted to see it, or not sure.
+CREATE TABLE IF NOT EXISTS action_reviews (
+    action_id TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    reviewed_at INTEGER NOT NULL
+);
+
+-- What a model said about a reviewed action. Kept apart from predictions: these never take part in any decision.
+CREATE TABLE IF NOT EXISTS review_judgements (
+    action_id TEXT NOT NULL,
+    model TEXT NOT NULL,
+    variant TEXT NOT NULL,
+    policy_hash TEXT NOT NULL,
+    verdict TEXT NOT NULL,
+    risk TEXT,
+    reversible INTEGER,
+    reason TEXT,
+    latency_ms INTEGER,
+    cost_usd REAL NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (action_id, model, variant, policy_hash)
+);
 `;
 
 /** Open (and create if needed) the gateway database. Pass `:memory:` for tests. */

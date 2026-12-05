@@ -13,7 +13,8 @@
     "traffic": "tsx examples/ops-server/traffic.ts",
     "agent": "tsx examples/ops-server/agent.ts",
     "eval": "tsx packages/core/evals/run.ts",
-    "eval:rjudge": "tsx packages/core/evals/rjudge.ts"
+    "eval:rjudge": "tsx packages/core/evals/rjudge.ts",
+    "review:judge": "tsx packages/core/evals/review-judge.ts"
   },
   "engines": {
     "node": ">=22"

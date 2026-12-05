@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect } from 'react';
 
+import { REVIEW_CHANGED } from '@/components/Review';
 import { SUGGESTIONS_CHANGED } from '@/components/Suggestions';
 import { usePolling } from '@/lib/usePolling';
 
@@ -12,7 +13,8 @@ const LINKS = [
     { href: '/inbox', label: 'Inbox' },
     { href: '/activity', label: 'Activity' },
     { href: '/shadow', label: 'Classifier' },
-    { href: '/suggestions', label: 'Suggestions' }
+    { href: '/suggestions', label: 'Suggestions' },
+    { href: '/review', label: 'Review' }
 ];
 
 export function Nav() {
@@ -28,6 +30,16 @@ export function Nav() {
         return () => window.removeEventListener(SUGGESTIONS_CHANGED, onChanged);
     }, [refreshSuggestions]);
 
+    // How many of today's answers are still to give, if there is anything to review.
+    const review = usePolling<{ queue: { target: number; labelledToday: number; waiting: number } }>('/api/v1/review', 30_000);
+    const toReview = review.data ? Math.min(review.data.queue.waiting, Math.max(0, review.data.queue.target - review.data.queue.labelledToday)) : 0;
+    const refreshReview = review.refresh;
+    useEffect(() => {
+        const onChanged = () => void refreshReview();
+        window.addEventListener(REVIEW_CHANGED, onChanged);
+        return () => window.removeEventListener(REVIEW_CHANGED, onChanged);
+    }, [refreshReview]);
+
     return (
         <header className="topbar">
             <Link href="/" className="brand">
@@ -40,6 +52,11 @@ export function Nav() {
                         {link.href === '/inbox' && pending > 0 && (
                             <span className="count" aria-label={`${pending} waiting`}>
                                 {pending}
+                            </span>
+                        )}
+                        {link.href === '/review' && toReview > 0 && (
+                            <span className="count" aria-label={`${toReview} to answer today`}>
+                                {toReview}
                             </span>
                         )}
                         {link.href === '/suggestions' && suggested > 0 && (

@@ -372,16 +372,31 @@ export class Gateway {
                   });
 
         switch (event.hook_event_name) {
+            case 'UserPromptSubmit': {
+                if (typeof event.prompt !== 'string' || event.prompt.trim() === '') return;
+                this.store.sqlite
+                    .prepare(`INSERT OR REPLACE INTO session_prompts (session_id, prompt, at) VALUES (?, ?, ?)`)
+                    .run(sessionId, truncateForStorage(event.prompt.trim()), now);
+                return;
+            }
             case 'PreToolUse': {
                 if (!request) return;
                 const rule = evaluateRules(this.policy(), request);
+                // What the user last asked for comes from Claude Code itself, not from the agent.
+                // It is stored beside the action and is not part of the action's hash.
+                const asked = this.store.sqlite.prepare(`SELECT prompt FROM session_prompts WHERE session_id = ?`).get(sessionId) as
+                    | { prompt: string }
+                    | undefined;
                 this.insertAction(request, actionHash(request), now, rule, 'observe', undefined, {
                     externalId: event.tool_use_id ?? null,
-                    permissionMode: event.permission_mode ?? null
+                    permissionMode: event.permission_mode ?? null,
+                    context: asked ? `${USER_MESSAGE_PREFIX}${asked.prompt}` : null
                 });
                 return;
             }
             case 'PermissionRequest': {
+                // These tools exist to put a question to the user. Answering one is not a permission decision.
+                if (request && QUESTION_TOOLS.has(request.tool)) return;
                 const row = request && this.findObserved(sessionId, actionHash(request), event.tool_use_id);
                 if (!row) return;
                 this.store.db.update(actions).set({ prompted: true }).where(eq(actions.id, row.id)).run();
@@ -468,7 +483,15 @@ export interface ClaudeCodeHookEvent {
     tool_input?: unknown;
     tool_use_id?: string;
     mcp_server?: { name?: string };
+    /** `UserPromptSubmit` only: what the user typed. */
+    prompt?: string;
 }
+
+/** How an observed action's context begins when it holds the user's latest message. */
+export const USER_MESSAGE_PREFIX = "The user's latest message to the agent, recorded by the gateway: ";
+
+/** Claude Code tools whose whole purpose is to ask the user something. */
+export const QUESTION_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode']);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
