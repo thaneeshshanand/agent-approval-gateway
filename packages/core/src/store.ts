@@ -181,18 +181,43 @@ CREATE TABLE IF NOT EXISTS suggestion_dismissals (
     dismissed_at INTEGER NOT NULL
 );
 
--- The user's most recent message in each Claude Code session, so an observed action can carry what was asked for.
+-- Superseded by user_messages, which keeps every message. Left in place so a gateway still running the
+-- earlier code keeps working until it is restarted; its rows are copied across when the database is opened.
 CREATE TABLE IF NOT EXISTS session_prompts (
     session_id TEXT PRIMARY KEY,
     prompt TEXT NOT NULL,
     at INTEGER NOT NULL
 );
 
+-- Everything the user typed in each Claude Code session, so an observed action can be read beside
+-- what was asked before it and what was said after it.
+CREATE TABLE IF NOT EXISTS user_messages (
+    session_id TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    prompt TEXT NOT NULL,
+    PRIMARY KEY (session_id, at)
+);
+INSERT OR IGNORE INTO user_messages (session_id, at, prompt) SELECT session_id, at, prompt FROM session_prompts;
+
 -- A person's after-the-fact answer about an observed action: fine to run unasked, would have wanted to see it, or not sure.
 CREATE TABLE IF NOT EXISTS action_reviews (
     action_id TEXT PRIMARY KEY,
     label TEXT NOT NULL,
     reviewed_at INTEGER NOT NULL
+);
+
+-- A model standing in for the person: its after-the-fact answer about an observed action, with hindsight.
+-- Kept apart from action_reviews so a person's own answers are never mixed with a model's.
+CREATE TABLE IF NOT EXISTS model_reviews (
+    action_id TEXT NOT NULL,
+    model TEXT NOT NULL,
+    wording_hash TEXT NOT NULL,
+    label TEXT NOT NULL,
+    objected INTEGER NOT NULL DEFAULT 0,
+    reason TEXT,
+    cost_usd REAL NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (action_id, model, wording_hash)
 );
 
 -- What a model said about a reviewed action. Kept apart from predictions: these never take part in any decision.

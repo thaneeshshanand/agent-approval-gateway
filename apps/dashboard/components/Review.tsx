@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReviewDisagreement, ReviewItem, ReviewLabel, ReviewQueue, ReviewScore, ReviewScores } from '@approval-gateway/core';
+import type { ReviewDisagreement, ReviewerSummary, ReviewItem, ReviewLabel, ReviewQueue, ReviewScore, ReviewScores } from '@approval-gateway/core';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 
 import { formatDateTime, formatPercent, formatValue, summariseArgs } from '@/lib/format';
@@ -19,6 +19,10 @@ const VARIANT: Record<ReviewScore['variant'], string> = {
     context: 'Sees your message',
     'no-context': 'Tool and arguments only'
 };
+
+/** Whose answers a judge is being compared with. */
+const referenceName = (reference: string, wording: string | null) =>
+    reference === 'you' ? 'You' : `Reviewer (${reference}${wording ? `, instructions ${wording}` : ''})`;
 
 function Arguments({ item }: { item: Pick<ReviewItem, 'tool' | 'args'> }) {
     const command = item.tool === 'Bash' && typeof item.args.command === 'string' ? item.args.command : null;
@@ -55,17 +59,19 @@ function ScoreTable({ scores }: { scores: ReviewScore[] }) {
             <table>
                 <thead>
                     <tr>
-                        <th scope="col">Model</th>
-                        <th scope="col">What it saw</th>
+                        <th scope="col">Compared with</th>
+                        <th scope="col">Judge</th>
+                        <th scope="col">What the judge saw</th>
                         <th scope="col">Actions judged</th>
-                        <th scope="col">Agreed with you</th>
-                        <th scope="col">Would have run what you wanted to see</th>
-                        <th scope="col">Would have asked about what you called fine</th>
+                        <th scope="col">Agreed</th>
+                        <th scope="col">Would have run what was to be seen first</th>
+                        <th scope="col">Would have asked about what was fine</th>
                     </tr>
                 </thead>
                 <tbody>
                     {scores.map(score => (
-                        <tr key={`${score.model}|${score.variant}|${score.policyHash}`}>
+                        <tr key={`${score.reference}|${score.referenceWording}|${score.model}|${score.variant}|${score.policyHash}`}>
+                            <td>{referenceName(score.reference, score.referenceWording)}</td>
                             <td className="mono nowrap">{score.model}</td>
                             <td>{VARIANT[score.variant]}</td>
                             <td>{score.judged}</td>
@@ -91,13 +97,36 @@ function Disagreements({ rows }: { rows: ReviewDisagreement[] }) {
         <div className="card">
             <ul className="plain-list">
                 {rows.map(row => (
-                    <li key={`${row.actionId}|${row.model}|${row.variant}`}>
+                    <li key={`${row.reference}|${row.referenceWording}|${row.actionId}|${row.model}|${row.variant}`}>
                         <span className="muted">
-                            You: {row.label === 'ask' ? 'wanted to see it' : 'fine'} · <span className="mono">{row.model}</span>,{' '}
-                            {VARIANT[row.variant].toLowerCase()}: {row.verdict === 'allow' ? `allow, ${row.risk} risk` : row.verdict} ·{' '}
+                            {referenceName(row.reference, row.referenceWording)}: {row.label === 'ask' ? 'wanted to see it' : 'fine'} ·{' '}
+                            <span className="mono">{row.model}</span>, {VARIANT[row.variant].toLowerCase()}:{' '}
+                            {row.verdict === 'allow' ? `allow, ${row.risk} risk` : row.verdict} ·{' '}
                         </span>
                         <span className="mono">{row.tool}</span> {summariseArgs(row.args, 140)}
-                        {row.reason && <div className="muted">{row.reason}</div>}
+                        {row.referenceReason && <div className="muted">Reviewer: {row.referenceReason}</div>}
+                        {row.reason && <div className="muted">Judge: {row.reason}</div>}
+                    </li>
+                ))}
+            </ul>
+        </div>
+    );
+}
+
+function Reviewers({ reviewers }: { reviewers: ReviewerSummary[] }) {
+    return (
+        <div className="callout">
+            A model reviewer stands in for you on a wider sample. It sees what you said after each action as well as before it, which
+            the gateway&apos;s judge never does. Its answers are a model&apos;s, not yours, and are kept apart from yours.
+            <ul>
+                {reviewers.map(reviewer => (
+                    <li key={`${reviewer.model}|${reviewer.wordingHash}`}>
+                        <span className="mono">{reviewer.model}</span> (instructions <span className="mono">{reviewer.wordingHash}</span>) has
+                        reviewed {reviewer.labelled} actions: {reviewer.fine} fine,{' '}
+                        {reviewer.ask} it thinks you would have wanted to see, {reviewer.objected} where it found you pushing back
+                        afterwards.
+                        {reviewer.alsoAnsweredByYou > 0 &&
+                            ` You answered ${reviewer.alsoAnsweredByYou} of the same actions, and it matched you on ${reviewer.agreedWithYou}.`}
                     </li>
                 ))}
             </ul>
@@ -233,25 +262,28 @@ export function Review() {
 
             {scores && (
                 <>
-                    <h2 className="section-title">How models compare with your answers</h2>
+                    <h2 className="section-title">How the gateway&apos;s judge compares</h2>
+                    {scores.reviewers.length > 0 && <Reviewers reviewers={scores.reviewers} />}
                     {scores.scores.length === 0 ? (
                         <div className="callout">
-                            No model has been run on your answers yet ({scores.labels.fine} fine, {scores.labels.ask} wanted to see,{' '}
-                            {scores.labels.skip} not sure). Running one is a paid step done from the terminal: <code>pnpm review:judge</code>
-                            . It sends each reviewed action, and your message where recorded, to the Claude API, and stops at $1 a day.
+                            No judge has been run yet. You have answered {scores.labels.fine + scores.labels.ask + scores.labels.skip}{' '}
+                            actions ({scores.labels.fine} fine, {scores.labels.ask} wanted to see, {scores.labels.skip} not sure). Running
+                            the models is a paid step done from the terminal: <code>pnpm review:model</code> for the reviewer, then{' '}
+                            <code>pnpm review:judge</code>. Both send recorded actions and your messages to the Claude API, and together
+                            stop at $1 a day unless told otherwise.
                         </div>
                     ) : (
                         <>
                             <ScoreTable scores={scores.scores} />
                             <p className="muted small">
-                                A model would have run an action when it answers allow at low risk, the same test live mode uses. Answers
-                                marked not sure are left out.
+                                A judge would have run an action when it answers allow at low risk, the same test live mode uses. Your
+                                answers marked not sure are left out.
                             </p>
                         </>
                     )}
                     {scores.disagreements.length > 0 && (
                         <>
-                            <h2 className="section-title">Where a model and you differ</h2>
+                            <h2 className="section-title">Where a judge differs</h2>
                             <Disagreements rows={scores.disagreements} />
                         </>
                     )}

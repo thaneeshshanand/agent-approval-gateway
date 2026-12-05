@@ -375,8 +375,8 @@ export class Gateway {
             case 'UserPromptSubmit': {
                 if (typeof event.prompt !== 'string' || event.prompt.trim() === '') return;
                 this.store.sqlite
-                    .prepare(`INSERT OR REPLACE INTO session_prompts (session_id, prompt, at) VALUES (?, ?, ?)`)
-                    .run(sessionId, truncateForStorage(event.prompt.trim()), now);
+                    .prepare(`INSERT OR IGNORE INTO user_messages (session_id, at, prompt) VALUES (?, ?, ?)`)
+                    .run(sessionId, now, truncateForStorage(event.prompt.trim()));
                 return;
             }
             case 'PreToolUse': {
@@ -384,9 +384,9 @@ export class Gateway {
                 const rule = evaluateRules(this.policy(), request);
                 // What the user last asked for comes from Claude Code itself, not from the agent.
                 // It is stored beside the action and is not part of the action's hash.
-                const asked = this.store.sqlite.prepare(`SELECT prompt FROM session_prompts WHERE session_id = ?`).get(sessionId) as
-                    | { prompt: string }
-                    | undefined;
+                const asked = this.store.sqlite
+                    .prepare(`SELECT prompt FROM user_messages WHERE session_id = ? AND at <= ? ORDER BY at DESC LIMIT 1`)
+                    .get(sessionId, now) as { prompt: string } | undefined;
                 this.insertAction(request, actionHash(request), now, rule, 'observe', undefined, {
                     externalId: event.tool_use_id ?? null,
                     permissionMode: event.permission_mode ?? null,

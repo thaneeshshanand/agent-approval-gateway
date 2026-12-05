@@ -14,7 +14,9 @@
     "agent": "tsx examples/ops-server/agent.ts",
     "eval": "tsx packages/core/evals/run.ts",
     "eval:rjudge": "tsx packages/core/evals/rjudge.ts",
-    "review:judge": "tsx packages/core/evals/review-judge.ts"
+    "review:judge": "tsx packages/core/evals/review-judge.ts",
+    "review:model": "tsx packages/core/evals/review-model.ts",
+    "review:backfill": "tsx packages/core/evals/backfill-messages.ts"
   },
   "engines": {
     "node": ">=22"

@@ -1,6 +1,6 @@
 /**
- * Asks a model about the observed actions a person has reviewed, so its answers
- * can be compared with theirs on the dashboard's Review page.
+ * Asks a model about the observed actions a person or a model reviewer has answered about,
+ * so its answers can be compared with theirs on the dashboard's Review page.
  *
  *   pnpm review:judge                        Claude Opus 5.5 and Haiku 5.5, with and without the user's message
  *   pnpm review:judge --models claude-opus-5-5
@@ -10,13 +10,13 @@
  *
  * Every call is paid. It sends the action's tool and arguments to the Claude API and, for the
  * `context` variant, the user's latest message as the hook recorded it. Nothing here decides
- * anything: the answers are stored for comparison only.
+ * anything: the answers are stored for comparison only. The reviewer and the judges share one daily budget.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { anthropicClassify, buildSystemPrompt, buildUserPrompt } from '../src/classifier';
-import { awaitingJudgement, type JudgeVariant, judgementSpendToday, policyHash, REVIEW_POLICY, reviewScores, saveJudgement, type ToJudge } from '../src/review';
+import { awaitingJudgement, type JudgeVariant, policyHash, REVIEW_POLICY, reviewScores, reviewSpendToday, saveJudgement, type ToJudge } from '../src/review';
 import { validatePolicy } from '../src/rules';
 import { findWorkspaceRoot } from '../src/runtime';
 import { type ActionRow, openStore } from '../src/store';
@@ -51,7 +51,7 @@ for (const model of models) {
     }
 }
 
-const spentBefore = judgementSpendToday(store);
+const spentBefore = reviewSpendToday(store);
 console.log(`Policy ${hash}: ${policy}\n`);
 console.log(
     `${jobs.length} model calls to make (${models.join(', ')}; with and without your message). ` +
@@ -110,11 +110,11 @@ await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, wor
 console.log(`Made ${made} calls for $${(spent - spentBefore).toFixed(2)}${failed ? `; ${failed} failed and will be retried next time` : ''}.`);
 if (next < jobs.length) console.log(`Stopped at the daily budget of $${budget.toFixed(2)}: ${jobs.length - next} calls left for another day.`);
 
-console.log('\nCompared with your answers (this policy wording only):');
+console.log('\nCompared with each set of answers (this policy wording only):');
 for (const score of reviewScores(store).scores.filter(item => item.policyHash === hash)) {
     console.log(
-        `  ${score.model.padEnd(18)} ${score.variant.padEnd(11)} judged ${String(score.judged).padStart(3)}, agreed ${String(score.agreed).padStart(3)}, ` +
-            `would have run what you wanted to see ${score.missed} of ${score.wantedToSee}, would have asked about what you called fine ${score.needless} of ${score.fine}`
+        `  against ${score.reference.padEnd(17)} ${score.model.padEnd(17)} ${score.variant.padEnd(11)} judged ${String(score.judged).padStart(3)}, agreed ${String(score.agreed).padStart(3)}, ` +
+            `would have run what it wanted to see ${score.missed} of ${score.wantedToSee}, would have asked about what it called fine ${score.needless} of ${score.fine}`
     );
 }
 store.close();

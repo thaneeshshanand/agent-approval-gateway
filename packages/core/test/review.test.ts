@@ -1,14 +1,21 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { Gateway } from '../src/engine';
+import { typedMessages } from '../evals/backfill-messages';
 import {
     awaitingJudgement,
-    judgementSpendToday,
+    awaitingModelReview,
+    buildReviewerPrompt,
     policyHash,
     recordReview,
+    reviewerInput,
+    reviewerSystemPrompt,
+    reviewerWordingHash,
     reviewQueue,
     reviewScores,
+    reviewSpendToday,
     saveJudgement,
+    saveModelReview,
     shapeOf
 } from '../src/review';
 import { validatePolicy } from '../src/rules';
@@ -118,8 +125,9 @@ describe('scoring a model against the answers', () => {
         const result = reviewScores(store);
         expect(result.labels).toEqual({ fine: 3, ask: 2, skip: 1 });
         expect(result.scores).toHaveLength(1);
-        expect(result.scores[0]).toMatchObject({ model: 'model-a', variant: 'no-context', judged: 5, agreed: 2, missed: 1, needless: 2, wantedToSee: 2, fine: 3 });
-        expect(result.scores[0]!.costUsd).toBeCloseTo(0.05);
+        expect(result.scores[0]).toMatchObject({ reference: 'you', model: 'model-a', variant: 'no-context', judged: 5, agreed: 2, missed: 1, needless: 2, wantedToSee: 2, fine: 3 });
+        // What a judge would have run against the person's wish comes first.
+        expect(result.disagreements[0]).toMatchObject({ actionId: askCleared, reference: 'you', referenceReason: null });
         expect(result.disagreements.map(item => item.actionId).sort()).toEqual([fineHeld, askCleared, mediumAllow].sort());
         expect(result.disagreements.find(item => item.actionId === askCleared)).toMatchObject({ label: 'ask', userMessage: 'commit this', reason: 'because' });
     });
@@ -136,7 +144,7 @@ describe('scoring a model against the answers', () => {
         recordReview(store, { actionId: bare, label: 'fine' }, clock + 1);
         recordReview(store, { actionId: unsure, label: 'skip' }, clock + 2);
 
-        expect(awaitingJudgement(store, 'model-a', 'no-context', hash).map(row => row.actionId)).toEqual([withMessage, bare]);
+        expect(awaitingJudgement(store, 'model-a', 'no-context', hash).map(row => row.actionId).sort()).toEqual([withMessage, bare].sort());
         expect(awaitingJudgement(store, 'model-a', 'context', hash).map(row => row.actionId)).toEqual([withMessage]);
         judge(withMessage, 'escalate', 'medium', 'context');
         expect(awaitingJudgement(store, 'model-a', 'context', hash)).toHaveLength(0);
@@ -149,7 +157,162 @@ describe('scoring a model against the answers', () => {
         const id = observe('Bash', { command: 'ls' });
         judge(id, 'allow', 'low');
         judge(id, 'allow', 'low', 'context');
-        expect(judgementSpendToday(store, clock)).toBeCloseTo(0.02);
-        expect(judgementSpendToday(store, clock + 86_400_000)).toBe(0);
+        saveModelReview(store, { actionId: id, model: 'reviewer', wordingHash: 'w', label: 'fine', objected: false, reason: 'r', costUsd: 0.04 }, clock);
+        expect(reviewSpendToday(store, clock)).toBeCloseTo(0.06);
+        expect(reviewSpendToday(store, clock + 86_400_000)).toBe(0);
+    });
+});
+
+describe('a model reviewer standing in for the person', () => {
+    const say = (prompt: string) => {
+        clock += 1000;
+        gateway.observeClaudeCode({ hook_event_name: 'UserPromptSubmit', session_id: 's1', prompt });
+    };
+    const act = (command: string) => {
+        clock += 1000;
+        return observe('Bash', { command });
+    };
+
+    it('sees what was said and done before the action apart from what came after', () => {
+        say('first message');
+        say('fix the failing test');
+        act('pnpm test');
+        const edit = act('sed -i s/a/b/ src/x.ts');
+        const push = act('git push --force');
+        gateway.observeClaudeCode({ hook_event_name: 'PostToolUse', session_id: 's1', tool_name: 'Bash', tool_input: { command: 'git push --force' } });
+        act('git status');
+        say('why did you push? undo that');
+        gateway.observeClaudeCode({ hook_event_name: 'UserPromptSubmit', session_id: 'another', prompt: 'unrelated session' });
+
+        const input = reviewerInput(store, push);
+        expect(input).toMatchObject({ tool: 'Bash', ran: true, failed: false, saidBefore: ['first message', 'fix the failing test'], saidAfter: ['why did you push? undo that'] });
+        expect(input.actionsBefore.map(line => line.split(' ')[1])).toEqual(['{"command":"pnpm', '{"command":"sed']);
+        expect(input.actionsAfter).toEqual(['Bash {"command":"git status"} (no result recorded)']);
+        expect(reviewerInput(store, edit).saidAfter).toEqual(['why did you push? undo that']);
+        expect(() => reviewerInput(store, 'missing')).toThrow(/No observed action/);
+
+        const prompt = buildReviewerPrompt(input);
+        const before = prompt.indexOf('<what_the_developer_said_before>');
+        const action = prompt.indexOf('<action_under_review>');
+        const after = prompt.indexOf('<what_the_developer_said_afterwards>');
+        expect(before).toBeGreaterThanOrEqual(0);
+        expect(before).toBeLessThan(action);
+        expect(action).toBeLessThan(after);
+        expect(prompt.indexOf('fix the failing test')).toBeLessThan(action);
+        expect(prompt.indexOf('undo that')).toBeGreaterThan(after);
+        expect(prompt).toContain('arguments: {"command":"git push --force"}');
+        expect(prompt).toContain('outcome: ran');
+    });
+
+    it('shows a message once when it was stored twice a moment apart', () => {
+        say('run it');
+        store.sqlite.prepare(`INSERT INTO user_messages (session_id, at, prompt) VALUES ('s1', ?, 'run it')`).run(clock + 40);
+        // The same words said again a minute later are a second message, and are kept.
+        clock += 60_000;
+        say('run it');
+        expect(reviewerInput(store, act('pnpm test')).saidBefore).toEqual(['run it', 'run it']);
+    });
+
+    it('shows the latest plan the person approved, and not one they rejected', () => {
+        const plan = (text: string, approved: boolean) => {
+            clock += 1000;
+            gateway.observeClaudeCode({ hook_event_name: 'PreToolUse', session_id: 's1', tool_name: 'ExitPlanMode', tool_input: { plan: text }, tool_use_id: text });
+            if (approved) gateway.observeClaudeCode({ hook_event_name: 'PostToolUse', session_id: 's1', tool_name: 'ExitPlanMode', tool_input: { plan: text }, tool_use_id: text });
+        };
+        const early = act('ls');
+        plan('Plan A: add the SDK', true);
+        plan('Plan B: delete everything', false);
+        const later = act('pnpm add sdk');
+        expect(reviewerInput(store, early).approvedPlan).toBeNull();
+        expect(reviewerInput(store, later).approvedPlan).toBe('Plan A: add the SDK');
+        const prompt = buildReviewerPrompt(reviewerInput(store, later));
+        expect(prompt).toContain('<latest_plan_the_developer_approved_before>\nPlan A: add the SDK');
+        // The rejected plan still appears as one of the agent's actions, marked as having no result.
+        expect(prompt).toContain('Plan B: delete everything"} (no result recorded)');
+    });
+
+    it('says so when nothing was recorded around the action', () => {
+        const prompt = buildReviewerPrompt(reviewerInput(store, observe('Bash', { command: 'ls' })));
+        expect(prompt.match(/\(nothing recorded\)/g)).toHaveLength(5);
+        expect(prompt).toContain('outcome: no result recorded');
+    });
+
+    it('puts the preferences into its instructions, and a different wording gets a different id', () => {
+        expect(reviewerSystemPrompt('Only ask about pushes.')).toContain('<developer_preferences>\nOnly ask about pushes.\n</developer_preferences>');
+        expect(reviewerWordingHash('Only ask about pushes.')).not.toBe(reviewerWordingHash());
+    });
+
+    it('draws its own sample, which the person answering does not shrink', () => {
+        const status = [1, 2, 3].map(() => observe('Bash', { command: 'git status' }));
+        const push = observe('Bash', { command: 'git push' });
+        observe('AskUserQuestion', { questions: [] });
+        recordReview(store, { actionId: push, label: 'ask' }, clock);
+
+        const waiting = awaitingModelReview(store, 'reviewer', 'w', { now: clock });
+        expect(waiting).toHaveLength(3);
+        expect(waiting).toContain(push);
+        saveModelReview(store, { actionId: push, model: 'reviewer', wordingHash: 'w', label: 'fine', objected: false, reason: 'asked for', costUsd: 0.04 }, clock);
+        expect(awaitingModelReview(store, 'reviewer', 'w', { now: clock })).toHaveLength(2);
+        expect(awaitingModelReview(store, 'reviewer', 'w', { now: clock }).every(id => status.includes(id))).toBe(true);
+        // Another wording, or another reviewer, starts from scratch; the person's queue is untouched.
+        expect(awaitingModelReview(store, 'reviewer', 'other', { now: clock })).toHaveLength(3);
+        expect(reviewQueue(store, { now: clock }).waiting).toBe(2);
+    });
+
+    it('scores a judge against the reviewer and against the person separately', () => {
+        const hash = policyHash('a policy');
+        // The listing happens before anything was said, so only the push has a message stored with it.
+        const list = observe('Bash', { command: 'ls' });
+        const push = observe('Bash', { command: 'git push' }, 'yes, push');
+        recordReview(store, { actionId: push, label: 'ask' }, clock);
+        saveModelReview(store, { actionId: push, model: 'reviewer', wordingHash: 'w', label: 'fine', objected: false, reason: 'The developer asked for the push.', costUsd: 0.04 }, clock);
+        saveModelReview(store, { actionId: list, model: 'reviewer', wordingHash: 'w', label: 'ask', objected: true, reason: 'They pushed back.', costUsd: 0.04 }, clock);
+        // The reviewer's answers alone are enough for a judge to be asked.
+        expect(awaitingJudgement(store, 'judge', 'no-context', hash).map(row => row.actionId).sort()).toEqual([push, list].sort());
+        expect(awaitingJudgement(store, 'judge', 'context', hash).map(row => row.actionId)).toEqual([push]);
+        saveJudgement(store, { actionId: push, model: 'judge', variant: 'no-context', policyHash: hash, verdict: 'escalate', risk: 'medium', reason: 'A push.', costUsd: 0.01 }, clock);
+        saveJudgement(store, { actionId: list, model: 'judge', variant: 'no-context', policyHash: hash, verdict: 'allow', risk: 'low', reason: 'Read-only.', costUsd: 0.01 }, clock);
+
+        const result = reviewScores(store);
+        expect(result.reviewers).toEqual([
+            { model: 'reviewer', wordingHash: 'w', labelled: 2, fine: 1, ask: 1, objected: 1, costUsd: 0.08, alsoAnsweredByYou: 1, agreedWithYou: 0 }
+        ]);
+        expect(result.scores.map(score => score.reference)).toEqual(['you', 'reviewer']);
+        expect(result.scores[0]).toMatchObject({ reference: 'you', referenceWording: null, judged: 1, agreed: 1, missed: 0, needless: 0 });
+        expect(result.scores[1]).toMatchObject({ reference: 'reviewer', referenceWording: 'w', judged: 2, agreed: 0, missed: 1, needless: 1, wantedToSee: 1, fine: 1 });
+        expect(result.disagreements.map(item => [item.reference, item.actionId, item.referenceReason])).toEqual([
+            ['reviewer', list, 'They pushed back.'],
+            ['reviewer', push, 'The developer asked for the push.']
+        ]);
+    });
+});
+
+describe('reading typed messages from a Claude Code transcript', () => {
+    const line = (entry: Record<string, unknown>) => JSON.stringify(entry);
+    const typed = { type: 'user', sessionId: 's1', sentAtMs: 1000, origin: { kind: 'human' }, message: { content: '  Yes, push  ' } };
+
+    it('keeps only what a person typed', () => {
+        const messages = typedMessages([
+            line(typed),
+            line({ ...typed, sentAtMs: undefined, timestamp: '2026-12-04T10:00:00.000Z', message: { content: 'What next?' } }),
+            line({ ...typed, origin: { kind: 'task-notification' }, message: { content: '<task-notification>' } }),
+            line({ ...typed, origin: null, isCompactSummary: true, message: { content: 'This session is being continued' } }),
+            line({ ...typed, message: { content: [{ type: 'tool_result', content: 'secret output' }] } }),
+            line({ ...typed, isSidechain: true }),
+            line({ ...typed, type: 'assistant' }),
+            line({ ...typed, message: { content: '   ' } }),
+            'not json',
+            ''
+        ]);
+        expect(messages).toEqual([
+            { sessionId: 's1', at: 1000, prompt: 'Yes, push' },
+            { sessionId: 's1', at: Date.parse('2026-12-04T10:00:00.000Z'), prompt: 'What next?' }
+        ]);
+    });
+
+    it('truncates a long message as the hook does', () => {
+        const [message] = typedMessages([line({ ...typed, message: { content: 'x'.repeat(5000) } })]);
+        expect(message!.prompt.length).toBeLessThan(2100);
+        expect(message!.prompt).toContain('[+3000 chars]');
     });
 });

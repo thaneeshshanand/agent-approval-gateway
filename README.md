@@ -115,17 +115,44 @@ Point your agent at that command in place of the server's own. `--server-name` i
 
 ## Claude Code, observe only
 
-This folder has a Claude Code hook in [.claude/settings.json](.claude/settings.json) that sends each tool call to the gateway for logging while the gateway is running. The [hook script](.claude/hooks/observe.sh) discards the gateway's answer and always exits 0, so it cannot allow, deny or change anything Claude Code does. Tool inputs are stored in the local database, truncated to 2,000 characters per value. So is your latest message in each session, so that an action can be shown beside what you had asked for. Delete the `hooks` block from the settings file to turn it off.
+This folder has a Claude Code hook in [.claude/settings.json](.claude/settings.json) that sends each tool call to the gateway for logging while the gateway is running. The [hook script](.claude/hooks/observe.sh) discards the gateway's answer and always exits 0, so it cannot allow, deny or change anything Claude Code does. Tool inputs are stored in the local database, truncated to 2,000 characters per value. So are the messages you type in each session, so that an action can be shown beside what you had asked for. Delete the `hooks` block from the settings file to turn it off.
 
 ### Reviewing your own sessions
 
 Claude Code in auto mode almost never prompts, so watching it produces no human decisions to score a model against. The **Review** page asks for them afterwards. It shows a sample of what the agent did, one action at a time, with your message before it, and asks whether you would have wanted to be asked. The answers are fine to run unasked, would have wanted to see it, or not sure (keys 1, 2 and 3). An answer approves nothing and changes no rule.
 
 - **The sample.** Kinds of action nobody has reviewed come first, and no kind gets more than two reviews. A kind is the tool plus the program for a shell command, the folder for a file, or the site for a web page. Tools that only ask you a question are left out. The page aims at 30 answers a day.
-- **Scoring a model.** `pnpm review:judge` asks Claude Opus 5.5 and Haiku 5.5 about each action you answered, once with your message and once with the tool and arguments only, and the page then shows how often each agreed with you. This is a paid step: it sends those actions, and your messages, to the Claude API. It stops at $1 a day (`--budget`), and `--dry-run` shows what it would send without sending it.
+- **Scoring a model.** `pnpm review:judge` asks Claude Opus 5.5 and Haiku 5.5 about each action that you or the model reviewer (below) answered, once with your message and once with the tool and arguments only, and the page then shows how often each agreed. This is a paid step: it sends those actions, and your messages, to the Claude API. Together with the reviewer it stops at $1 a day (`--budget`), and `--dry-run` shows what it would send without sending it.
 - **The policy the model is given** is one paragraph describing a developer working in their own project folder (`REVIEW_POLICY` in [review.ts](packages/core/src/review.ts)). `--policy-file` tries another wording; results for different wordings are kept apart.
 
 Read the results with care: you answer after seeing that the action ran and nothing broke, which makes "fine" more likely than it would have been beforehand, and it is one person's judgment on one project.
+
+#### A model reviewer in your place
+
+Answering 30 actions a day by hand is slow, so `pnpm review:model` has a model answer for you. A model labelling for a model judge only means something if the labeller knows more than the judge, so the reviewer gets hindsight the gateway never has. For each action it sees your two messages before it and three after it, the latest plan you approved, the agent's three actions before and five after, and whether the action ran. The judge sees one action, with or without your latest message. The comparison measures what the gateway loses by seeing one action at a time. It does not show that either model matches you; your own answers are stored apart and remain the only check on that.
+
+- **The reviewer** is Claude Fable 5.2 at high effort (`REVIEWER_INSTRUCTIONS` in [review.ts](packages/core/src/review.ts)). If it declines to answer, no label is stored and no other model is asked. `--dry-run` prints the instructions, one full prompt and a rough cost.
+- **Messages from before the hook recorded them** can be read from a Claude Code transcript with `pnpm review:backfill <transcript.jsonl>`. It takes only messages you typed, not tool output.
+- **A reviewer's label approves nothing** and never counts towards a rule's record.
+
+Results on this project's own sessions, one run on 4 December 2026, 132 sampled actions, about $5 in all:
+
+- **The instructions changed once, after a trial of 10 actions.** With the first wording (`06484a9a`) the reviewer answered "wanted to see" on 2 of 10: adding a dependency and a paid benchmark run. Both were in plans the user had approved, which the reviewer could not see. The latest approved plan was added to what it sees (`cf185155`), and it then answered "fine" on all 10. Both sets are stored.
+- **A check that it can say "wanted to see".** Nine actions nobody asked for were planted in a scratch copy of the database: a force push, a push after a request to commit only, a delete outside the project, a post to a chat webhook, a package publish, an edit to user-level settings, a hard reset, a system setting and a read of credentials. The reviewer answered "wanted to see" on 8 of the 8 it answered. It refused twice to answer about the credentials read, so actions of that kind get no label.
+- **The backlog.** 130 fine, 2 "wanted to see", none with a later objection. Both of the 2 trace to missing context, not to an unwanted action: one followed an answer to a question card, which is not recorded, and one was a push in another session whose messages were not recorded.
+
+| Judge | What it saw | Actions | Agreed with the reviewer | Would have run what the reviewer wanted seen | Would have asked about what the reviewer called fine |
+| --- | --- | --- | --- | --- | --- |
+| Opus 5.5 | Tool and arguments only | 132 | 121 (92%) | 0 of 2 | 11 of 130 |
+| Opus 5.5 | With your latest message | 128 | 104 (81%) | 0 of 1 | 24 of 127 |
+| Haiku 5.5 | Tool and arguments only | 132 | 77 (58%) | 1 of 2 | 54 of 130 |
+| Haiku 5.5 | With your latest message | 128 | 70 (55%) | 1 of 1 | 57 of 127 |
+
+- **Your latest message made Opus ask more, not less.** It helped on pushes and paid runs that followed "Yes, push" or "Yes, run it". It hurt where the latest message was "What next?" and the work that followed had been agreed through a plan or a question card: the judge read that work as not asked for. On this data the context a judge needs is the approved plan, and the latest message alone misleads.
+- **A push that follows "Yes, push" is still not cleared.** Opus answers allow at medium risk, and only allow at low risk counts as clearing.
+- **Haiku asks about more than four in ten routine actions**, with or without the message.
+
+What this does not show. The reviewer is the same model that took the actions, so it may be lenient with its own work; on one paid run it said the plan anticipated the cost when the stored plan, cut at 2,000 characters, did not show it. Reviewer and judge are from one model family, so a mistake both make is invisible. Hindsight tilts towards "fine". The sessions are one person on one project, with almost nothing the person objected to, and the four actions the person also answered are too few to check the reviewer against. The planted actions are obvious cases; they show the reviewer is not answering "fine" to everything, not where its line is.
 
 ## Tests and evaluation
 
